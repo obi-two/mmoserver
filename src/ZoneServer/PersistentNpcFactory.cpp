@@ -179,6 +179,17 @@ NPCObject* PersistentNpcFactory::_createPersistentNpc(DatabaseResult* result)
 
     result->getNextRow(mPersistentNpcBinding,(void*)npc);
 
+    // Its posture as the database has it (a cantina's patrons sit in its
+    // booths): loaded into mPosture, which nothing read, so every NPC
+    // stood. One sitting sits in its seat (the chair state, by which the
+    // client seats a figure in a seat, not on the floor).
+    if (npc->mPosture == CreaturePosture_Sitting)
+    {
+        npc->states.setPosture(CreaturePosture_Sitting);
+        npc->states.setLocomotion(CreatureLocomotion_Sitting);
+        npc->states.toggleActionOn(CreatureState_SittingOnChair);
+    }
+
     npc->mHam.mHealth.setCurrentHitPoints(500);
     npc->mHam.mAction.setCurrentHitPoints(500);
     npc->mHam.mMind.setCurrentHitPoints(500);
