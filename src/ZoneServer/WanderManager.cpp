@@ -39,11 +39,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ZoneServer/WorldManager.h"
 
 namespace {
-const float kRadius = 8.0f;        // how far from its post it goes
-const float kRadiusIndoors = 4.0f; // in a room
-const float kSpeed = 1.0f;         // metres a second
-const uint64 kPauseMin = 4000;     // ms
-const uint64 kPauseSpread = 8000;  // ms, added at random
+const WanderManager::Kind kDroid {8.0f, 4.0f, 1.0f, 4000, 8000};
+const WanderManager::Kind kCommoner {10.0f, 3.0f, 0.8f, 10000, 30000};
 }  // namespace
 
 WanderManager* WanderManager::Instance()
@@ -52,33 +49,39 @@ WanderManager* WanderManager::Instance()
     return &instance;
 }
 
-bool WanderManager::wanders(const std::string& model)
+const WanderManager::Kind* WanderManager::kindOf(const std::string& model)
 {
-    static const char* kModels[] = {
+    static const char* kDroids[] = {
         "object/mobile/shared_r2.iff", "object/mobile/shared_r3.iff", "object/mobile/shared_r4.iff",
         "object/mobile/shared_r5.iff", "object/mobile/shared_eg6_power_droid.iff",
         "object/mobile/shared_le_repair_droid.iff", "object/mobile/shared_ra7_bug_droid.iff",
         "object/mobile/shared_mouse_droid.iff"};
-    for (const char* m : kModels)
+    for (const char* m : kDroids)
     {
         if (model == m)
         {
-            return true;
+            return &kDroid;
         }
     }
-    return false;
+    if (model.find("object/mobile/shared_dressed_commoner_") == 0)
+    {
+        return &kCommoner;
+    }
+    return nullptr;
 }
 
 void WanderManager::add(NPCObject* npc)
 {
-    if (!npc || !wanders(npc->getModelString().getAnsi()))
+    const Kind* kind = npc ? kindOf(npc->getModelString().getAnsi()) : nullptr;
+    if (!kind)
     {
         return;
     }
     Wanderer w;
+    w.kind = kind;
     w.home = npc->mPosition;
     w.target = npc->mPosition;
-    w.nextMove = gWorldManager->GetCurrentGlobalTick() + kPauseMin + gRandom->getRand() % kPauseSpread;
+    w.nextMove = gWorldManager->GetCurrentGlobalTick() + kind->pauseMin + gRandom->getRand() % kind->pauseSpread;
     mWanderers[npc->getId()] = w;
 }
 
@@ -99,11 +102,12 @@ void WanderManager::process(uint64 now)
         }
         Wanderer& w = it->second;
         ++it;
-        // Only with someone to see it.
-        if (npc->getRegisteredWatchers()->empty())
+        // Only with someone to see it, and not one sitting down.
+        if (npc->getRegisteredWatchers()->empty() || npc->states.getPosture() == CreaturePosture_Sitting)
         {
             continue;
         }
+        const Kind& kind = *w.kind;
         bool indoors = npc->getParentId() != 0;
         if (!w.moving)
         {
@@ -113,7 +117,7 @@ void WanderManager::process(uint64 now)
             }
             // Somewhere near its post.
             float angle = float(gRandom->getRand() % 3600) * 3.14159265f / 1800.0f;
-            float distance = (indoors ? kRadiusIndoors : kRadius) * float(gRandom->getRand() % 1000) / 1000.0f;
+            float distance = (indoors ? kind.radiusIndoors : kind.radius) * float(gRandom->getRand() % 1000) / 1000.0f;
             w.target = w.home + glm::vec3(std::sin(angle) * distance, 0.0f, std::cos(angle) * distance);
             w.moving = true;
         }
@@ -129,7 +133,7 @@ void WanderManager::process(uint64 now)
             {
                 // No floor, or no way there: it stays put a while.
                 w.moving = false;
-                w.nextMove = now + kPauseMin + gRandom->getRand() % kPauseSpread;
+                w.nextMove = now + kind.pauseMin + gRandom->getRand() % kind.pauseSpread;
                 continue;
             }
             toward = corner;
@@ -145,10 +149,10 @@ void WanderManager::process(uint64 now)
         if (length < 0.05f || left < 0.3f)
         {
             w.moving = false;
-            w.nextMove = now + kPauseMin + gRandom->getRand() % kPauseSpread;
+            w.nextMove = now + kind.pauseMin + gRandom->getRand() % kind.pauseSpread;
             continue;
         }
-        float t = std::min(kSpeed, length) / length;
+        float t = std::min(kind.speed, length) / length;
         glm::vec3 position = npc->mPosition + d * t;
         if (indoors)
         {

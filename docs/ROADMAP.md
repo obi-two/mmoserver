@@ -282,6 +282,11 @@ are the server's spawn data, which has none for the cantinas' rooms. To
 fill: who stood or sat where (the cantinas' cells, by `cellIndex`), a few
 wandering between the bar and the tables over the room's floor
 (`FloorMap`), and no droids ("we don't serve their kind here").
+Started (Dec 2026, branch `tatooine-life`): commoners wander the streets
+and rooms (more slowly than the droids; the seated stay put), and
+migration 122 gives Tatooine's three other cantinas Mos Eisley's generic
+patrons at its spots (all four are one building). Still to do: a bartender
+for each, and the other planets' cantinas.
 
 ## Phase 5: pre-CU gameplay
 
