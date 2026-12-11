@@ -288,6 +288,16 @@ migration 122 gives Tatooine's three other cantinas Mos Eisley's generic
 patrons at its spots (all four are one building). Still to do: a bartender
 for each, and the other planets' cantinas.
 
+Next, by the players' wish: NPCs as an audience. Patrons and passers-by near
+a player who performs (a cantina's, or anywhere) turn to face them, watch
+or listen as players do (the client's listen/watch state), and now and then
+applaud or cheer (emotes), stopping when the performance does. The
+performer's buff and experience stay with players' audiences.
+
+The other planets: fill their cities and cantinas as Tatooine's (commoners
+wander already; each planet's cantinas from its own best-furnished one, by
+template, as migration 122 did).
+
 ## Phase 5: pre-CU gameplay
 
 Combat first (the heart of pre-CU; under way, see the status above and
