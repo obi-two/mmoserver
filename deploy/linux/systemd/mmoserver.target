@@ -1,0 +1,11 @@
+# All MMOServer processes. systemctl start/stop/restart mmoserver.target.
+# Upholds keeps each one running: whenever one stops (a crash, the
+# ConnectionServer restarting, even a systemctl stop of that one unit), it is
+# started again. Needs systemd 249 or later (Ubuntu 22.04+, Debian 12+).
+[Unit]
+Description=MMOServer
+Wants=@UNITS@
+Upholds=@UNITS@
+
+[Install]
+WantedBy=multi-user.target

@@ -661,7 +661,10 @@ uint8 NpcManager::_executeAttack(CreatureObject* attacker,CreatureObject* defend
         attack.weapon = gCombatManager->buildWeapon(weapon);
         attack.weapon.zeroMod = attack.weapon.midMod = attack.weapon.maxMod = 0;
     }
-    attack.weapon.damageType = "kinetic";
+    if (!weapon)
+    {
+        attack.weapon.damageType = "kinetic";
+    }
     attack.weapon.minDamage = static_cast<float>(attackerNpc->getMinDamage());
     attack.weapon.maxDamage = static_cast<float>(attackerNpc->getMaxDamage());
     attack.distance = glm::distance(attacker->getWorldPosition(), defender->getWorldPosition());
@@ -684,8 +687,16 @@ uint8 NpcManager::_executeAttack(CreatureObject* attacker,CreatureObject* defend
     if (!attackResult)
     {
         multipliedDamage = -outcome.damage;
+        gCombatManager->logHit(defender, outcome);
+        if (!outcome.special.empty())
+        {
+            LOG(INFO) << "Creature " << attacker->getId() << " uses " << outcome.special << " on " << defender->getId()
+                      << " (" << outcome.effects.size() << " effects" << (outcome.dotKind.empty() ? "" : ", " + outcome.dotKind) << ")";
+        }
+        gCombatManager->applyEffects(defender, outcome);
         gCombatManager->applyDamage(defender, outcome.pool, outcome.damage);
         gCombatManager->applyWounds(defender, outcome);
+        gCombatManager->applyDot(defender, outcome);
         /*
         if (defender->isIncapacitated())
         {

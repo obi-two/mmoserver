@@ -75,6 +75,13 @@ public:
     // Sessionless clients
     void						registerSessionlessDispatchClient(uint32 accountId);
     void						unregisterSessionlessDispatchClient(uint32 accountId);
+
+    // Called when a session of the router service ends. For a server that
+    // only connects out (a zone, the chat server), that is its link to the
+    // ConnectionServer: every client it serves is gone with it.
+    void						setSessionLostHandler(std::function<void ()> handler) {
+        mSessionLostHandler = handler;
+    }
 private:
 
     Service*					mRouterService;
@@ -82,6 +89,7 @@ private:
     MessageCallbackMap			mMessageCallbackMap;
     AccountClientMap			mAccountClientMap;
     boost::recursive_mutex		mSessionMutex;
+    std::function<void ()>		mSessionLostHandler;
 };
 
 //======================================================================================================================

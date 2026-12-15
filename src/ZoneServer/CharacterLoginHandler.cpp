@@ -60,6 +60,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ZoneServer/Tutorial.h"
 #include "ZoneServer/WorldConfig.h"
 #include "ZoneServer/WorldManager.h"
+#include "ZoneServer/WornArmor.h"
 #include "ZoneServer/ZoneOpcodes.h"
 #include "ScriptEngine/ScriptEngine.h"
 
@@ -208,6 +209,7 @@ void	CharacterLoginHandler::_processSelectCharacter(Message* message, DispatchCl
         //create us for others dont use create in world - we are still in the cell
         //we just want to reinitialize the grid for us
         playerObject->updateCombatLevel(false);
+        updateArmorEncumbrance(playerObject, false);
         gSpatialIndexManager->InitializeObject(playerObject);
 
         //create ourselves for us
@@ -375,6 +377,7 @@ void CharacterLoginHandler::handleObjectReady(Object* object,DispatchClient* cli
 
         //initialize us in the world (with our combat level, which others see)
         player->updateCombatLevel(false);
+        updateArmorEncumbrance(player, false);
         gWorldManager->addObject(player);
 
         //create us for others

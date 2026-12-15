@@ -433,6 +433,8 @@ public:
 	void				sendCombatLevelUpdate(CreatureObject* creatureObject);
 	void				sendIncapTimerUpdate(CreatureObject* creatureObject);
 	bool				sendSkillModUpdateCreo4(PlayerObject* playerObject);
+    // worn armour's encumbrance (health, action, mind), to the player
+    bool				sendEncumbranceDeltasCreo4(PlayerObject* playerObject);
 
     // ham
     void				sendMaxHitpointDeltasCreo6_Single(CreatureObject* creatureObject,uint8 barIndex);

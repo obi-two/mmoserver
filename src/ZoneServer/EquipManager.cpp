@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ZoneServer/Object.h"
 #include "ZoneServer/Weapon.h"
 #include "ZoneServer/WorldManager.h"
+#include "ZoneServer/WornArmor.h"
 
 
 EquipManager::EquipManager() :
@@ -265,6 +266,9 @@ bool EquipManager::EquipItem(Object* object)
         owner->updateCombatLevel();
     }
 
+    // worn armour weighs on the secondary attributes
+    updateArmorEncumbrance(owner);
+
     return true;
 }
 
@@ -325,6 +329,9 @@ bool EquipManager::unEquipItem(Object* object)
         gMessageLib->sendWeaponIdUpdate(owner);
         owner->updateCombatLevel();
     }
+
+    // worn armour weighs on the secondary attributes
+    updateArmorEncumbrance(owner);
 
     return true;
 }

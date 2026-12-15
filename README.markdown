@@ -204,6 +204,12 @@ If the client gets no response, run `sudo tcpdump -ni any udp port 44990`
 on the server while logging in. No packets means a network problem between
 the machines; packets arriving with no reply usually means the firewall.
 
+### Running a public server ###
+
+For a server that runs unattended (services that restart after a crash,
+crash dumps, log rotation, nightly off-site database backups, login limits),
+see [deploy/linux/README.md](deploy/linux/README.md).
+
 ### 4. The web portal (optional) ###
 
 `portal/` is a small web application for players and staff: players sign in

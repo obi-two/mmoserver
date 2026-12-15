@@ -32,6 +32,10 @@
 --     armor_rating          0 none, 1 light, 2 medium, 3 heavy
 --     armor                 damage type -> effectiveness in percent
 --     to_hit                creature to-hit in percent, if known
+--     specials              creatures: their special attacks' names
+--     worn                  players only: the armour they wear, a list of
+--                           { kind, locations, armor_rating, effectiveness,
+--                           special_effectiveness } (rules.wornArmor)
 --   a.weapon:
 --     group                 "pistol", "carbine", "rifle", "unarmed",
 --                           "onehandmelee", "twohandmelee", "polearm",
@@ -43,7 +47,9 @@
 --     armor_piercing        0-3, the weapon's armour rating
 --     health_cost, action_cost, mind_cost   the weapon's attack costs
 --
--- What it returns: { hit, chance, damage, pool, delay, effects } (delay in
+-- What it returns: { hit, chance, damage, pool, location, delay, effects }
+-- (location: the body part a hit on a player landed on, armor: the kind
+-- of armour worn there or "none"; delay in
 -- seconds; effects: a list of { name, duration } that landed).
 -- rules.costs(a) returns the health, action and mind a special costs.
 
@@ -82,6 +88,7 @@ rules.ACCURACY_MODS = {
   twohandmelee = { "twohandmelee_accuracy", "melee_accuracy" },
   polearm = { "polearm_accuracy", "melee_accuracy" },
   saber = { "melee_accuracy" },
+  thrown = { "thrown_accuracy" },
 }
 rules.SPEED_MODS = {
   pistol = { "pistol_speed", "ranged_speed" },
@@ -94,11 +101,24 @@ rules.SPEED_MODS = {
   twohandmelee = { "twohandmelee_speed", "melee_speed" },
   polearm = { "polearm_speed", "melee_speed" },
   saber = { "melee_speed" },
+  thrown = { "thrown_speed" },
+}
+-- A weapon's own skill mods, by its template's name (weapon.kind): the
+-- commando's heavy weapons and the flame thrower and acid rifle (skills_
+-- skillmods: Novice Commando +10 heavy_flame_thrower_accuracy...). The
+-- name gets _accuracy and _speed; they add to the group's.
+rules.WEAPON_MODS = {
+  rifle_flame_thrower = "heavy_flame_thrower",
+  rifle_acid_beam = "heavy_rifle_acid",
+  heavy_rocket_launcher = "heavy_rocket_launcher",
+  heavy_particle_beam = "heavy_particle_beam",
+  heavy_acid_beam = "heavy_acid_beam",
+  heavy_lightning_beam = "heavy_lightning_beam",
 }
 rules.RANGED_DEFENSE_MODS = { "ranged_defense" }
 rules.MELEE_DEFENSE_MODS = { "melee_defense" }
 
-rules.RANGED = { pistol = true, carbine = true, rifle = true, launcher = true, flamethrower = true }
+rules.RANGED = { pistol = true, carbine = true, rifle = true, launcher = true, flamethrower = true, thrown = true }
 
 -- A weapon without range data (items made before the weapon data was
 -- added) gets these, from the guide's typical weapon of the group
@@ -109,6 +129,7 @@ rules.DEFAULT_RANGES = {
   rifle = { mid_range = 50, max_range = 64 },
   launcher = { mid_range = 50, max_range = 64 },
   flamethrower = { mid_range = 10, max_range = 20 },
+  thrown = { mid_range = 15, max_range = 32 },
   melee = { mid_range = 3, max_range = 5 },
 }
 
@@ -130,6 +151,98 @@ rules.ARMOR_PIERCE_PENALTY = 0.5
 -- Where a default attack lands. The guide shows damage on one pool or
 -- more (p. 85) but not how often each; reconstructed.
 rules.POOL_WEIGHTS = { { "health", 50 }, { "action", 30 }, { "mind", 20 } }
+
+-- Players' worn armour --------------------------------------------------------
+
+-- A hit on a player lands on one part of the body, picked at random among
+-- the parts of the pool it hits, and only the armour worn there protects
+-- against it. Hits to the head take mind, to the body and arms health, to
+-- the legs action (players' descriptions from the time; neither guide says
+-- how hits are placed). Which parts belong to which pool, and that each is
+-- as likely, are reconstructed. The zone names a piece's parts from the
+-- slots it is worn in: head (hat), chest, bicep_l, bicep_r, bracer_l,
+-- bracer_r, hands (gloves), legs, feet.
+rules.HIT_LOCATIONS = {
+  health = { "chest", "bicep_l", "bicep_r", "bracer_l", "bracer_r", "hands" },
+  action = { "legs", "feet" },
+  mind = { "head" },
+}
+
+-- Each kind of armour (An Empire Divided p. 394; transcribed in
+-- mmoserverdb/reference/prima_ed/armor.csv): its generic effectiveness, the
+-- percentage of damage it absorbs, and for each damage type a number that
+-- replaces it (special protection) or 0 (no protection: a vulnerability).
+-- A type not listed takes the generic value (the table's "+", p. 395). The
+-- zone names a piece's kind by its folder in the client
+-- (object/tangible/wearables/armor/<kind>/). Crafted armour carries its
+-- own effectiveness (armor_effectiveness), which replaces the generic
+-- value, and may carry a special effectiveness (armor_special_effectiveness),
+-- which replaces the special protections.
+rules.ARMOR_KINDS = {
+  bone = { generic = 10, elemental_heat = 0, elemental_cold = 0, elemental_acid = 0, blast = 0, energy = 20, kinetic = 0, stun = 0 },
+  chitin = { generic = 15, elemental_heat = 0, elemental_cold = 0, elemental_electrical = 0, kinetic = 25, stun = 0 },
+  composite = { generic = 20, stun = 0 },
+  mandalorian = { generic = 25, elemental_cold = 0, blast = 35, stun = 0 },
+  marauder = { generic = 15, elemental_cold = 0, elemental_electrical = 0, kinetic = 25, stun = 0 },
+  marine = { generic = 30, elemental_heat = 0, elemental_acid = 0, stun = 0 },
+  padded = { generic = 15, elemental_heat = 0, elemental_acid = 0, blast = 25, stun = 0 },
+  stormtrooper = { generic = 30, elemental_cold = 0, elemental_electrical = 0, stun = 0 },
+  tantel = { generic = 10, elemental_electrical = 0, elemental_acid = 0, blast = 0, energy = 20, stun = 0 },
+  ubese = { generic = 15, elemental_heat = 0, elemental_cold = 0, kinetic = 20, stun = 0 },
+  zam = { generic = 10, elemental_heat = 20, elemental_acid = 0, blast = 5, energy = 0, stun = 0 },
+}
+-- Kinds the table does not list (bounty hunter, RIS, Ithorian, Kashyyykian,
+-- ...): the generic value against everything but stun, as every kind in
+-- the table. Reconstructed, until their figures are found.
+rules.DEFAULT_ARMOR_KIND = { generic = 15, stun = 0 }
+-- Encumbrance of armour nobody crafted (crafted armour carries its own,
+-- armor_*_encumbrance). Each value lowers that pool's two secondary
+-- attributes (Ham::setArmorEncumbrance). ESTIMATES, chosen 2026-12-13
+-- because no source at hand gives them. A full composite suit is set so its
+-- chest plate sits in the middle of the crafted composite chest's range
+-- (150-250 health, 39-66 action, 15-25 mind); the other kinds weigh a share
+-- of composite, heavier kinds more. Swap in real figures when found.
+rules.ARMOR_SUIT_ENCUMBRANCE = { health = 650, action = 175, mind = 65 }
+rules.ARMOR_WEIGHT = {
+  bone = 0.35, padded = 0.45, tantel = 0.45, zam = 0.45,
+  ubese = 0.55, nightsister = 0.55, singing_mountain_clan = 0.55,
+  ithorian_defender = 0.55, ithorian_guardian = 0.55, ithorian_sentinel = 0.55,
+  kashyyykian_black_mtn = 0.55, kashyyykian_ceremonial = 0.55, kashyyykian_hunting = 0.55,
+  chitin = 0.65, marauder = 0.65, ris = 0.75,
+  bounty_hunter = 0.9, stormtrooper = 0.9,
+  composite = 1, marine = 1, mandalorian = 1.1,
+}
+rules.DEFAULT_ARMOR_WEIGHT = 0.55
+-- The share of the suit's encumbrance each piece carries, by where it
+-- protects (rules.HIT_LOCATIONS); the shares add up to 1.
+rules.ARMOR_ENCUMBRANCE_SHARE = {
+  chest = 0.30, legs = 0.20, head = 0.10,
+  bicep_l = 0.075, bicep_r = 0.075, bracer_l = 0.05, bracer_r = 0.05,
+  hands = 0.075, feet = 0.075,
+}
+
+-- Player-crafted armour is rated 1, light (p. 388); a piece without a
+-- rating of its own gets this.
+rules.WORN_ARMOR_RATING = 1
+
+-- Commando's Ranged Damage Mitigation 1-3 (abilities; the zone passes the
+-- highest as ranged_damage_mitigation): the % taken off damage from a
+-- ranged weapon, after armour. ESTIMATES, 2026-12-13; no source at hand.
+rules.RANGED_MITIGATION = { [1] = 10, [2] = 20, [3] = 30 }
+
+-- A thrown grenade also hits everyone this close to its target (metres).
+-- ESTIMATE, 2026-12-13.
+rules.THROWN_BLAST_RADIUS = 5
+
+-- Specials that need one weapon, by its template's name. The flame specials
+-- need the flamethrower group (command_table); the acid ones have no group
+-- of their own, so the acid rifle is named here.
+rules.SPECIAL_WEAPONS = {
+  fireacidsingle1 = { rifle_acid_beam = true },
+  fireacidsingle2 = { rifle_acid_beam = true },
+  fireacidcone1 = { rifle_acid_beam = true },
+  fireacidcone2 = { rifle_acid_beam = true },
+}
 
 -- Specials -------------------------------------------------------------------
 
@@ -166,7 +279,7 @@ rules.EFFECT_ORDER = { "knockdown", "posture_down", "posture_up", "stun", "dizzy
 
 -- An intimidated creature is easier to hit (p. 47 of the 2004 guide); how
 -- much easier is reconstructed. Added to the attacker's to-hit.
-rules.DEFENDER_STATE_MODS = { intimidated = 10 }
+rules.DEFENDER_STATE_MODS = { intimidated = 10, stunned = 10, blinded = 10 }
 -- Each move: what it does ("intimidate" or "taunt"), its chance in percent
 -- (Intimidate's is the command table's intimidate_chance, 25 and 40), the
 -- attacker's skill mod that adds to it and the defender's that takes from
@@ -212,6 +325,87 @@ rules.BERSERK_SPEED = 0.01
 rules.CENTER_OF_BEING_GROUPS = { unarmed = true, onehandmelee = true, twohandmelee = true, polearm = true }
 rules.CENTER_OF_BEING_SECONDS_PER_POINT = 3
 rules.CENTER_OF_BEING_DEFENSE = 1
+
+-- States (p. 84) --------------------------------------------------------------
+
+-- The guide's states in words: stunned, "defense down"; blinded, "offense
+-- and defense down" (so the defender's mods above, and this for the
+-- attacker); dizzy, "may fall when changing posture". How much is
+-- reconstructed.
+rules.ATTACKER_STATE_MODS = { blinded = -20 }
+-- A dizzy creature that stands up or kneels falls (is knocked down) with
+-- this chance in percent, less its dizzy_defense mod. Reconstructed.
+rules.DIZZY_FALL_CHANCE = 50
+
+-- Aim (Marksman): "aiming: bonus to hit on the next attack" (p. 84). The
+-- bonus is AIM_BONUS plus the aim skill mods (Marksman's support boxes
+-- +10, +10, +5, +5 aim; Rifleman +15 rifle_aim per box...); it lasts until
+-- the next attack, or AIM_DURATION seconds. Ranged weapons only. The sizes
+-- are reconstructed.
+rules.AIM_BONUS = 10
+rules.AIM_DURATION = 10
+rules.AIM_MODS = { pistol = "pistol_aim", carbine = "carbine_aim", rifle = "rifle_aim" }
+
+-- Take Cover (Marksman): "taking cover: defense up" (p. 84). The marksman
+-- kneels; while not standing, ranged attackers take TAKE_COVER_DEFENSE plus
+-- the take_cover mod (Rifleman's speed boxes +20 each, Bothans +10) off
+-- their to-hit, for TAKE_COVER_DURATION seconds. Reconstructed.
+rules.TAKE_COVER_DEFENSE = 10
+rules.TAKE_COVER_DURATION = 30
+
+-- Prone: "you can't attack at point blank range" (p. 73). Point blank is
+-- this close, in metres between the bodies, with a ranged weapon; the
+-- guide gives no distance: reconstructed.
+rules.POINT_BLANK_RANGE = 5
+
+-- Squad Leader. The commands reach the leader's group members within
+-- SQUAD_RANGE metres (the leader too). Steady Aim gives each the aim bonus
+-- (AIM_BONUS plus the leader's steadyaim mod, +10 at Offense II) for their
+-- next attack or AIM_DURATION seconds; Volley Fire has each fire once at
+-- the leader's target, the leader's volley mod (+10 at Offense IV) added
+-- to their to-hit; Form Up clears dizzy and stun; Retreat sends them all
+-- into a burst run. The passive group_melee_defense and
+-- group_ranged_defense mods (Defense, Support boxes, master) add to the
+-- melee and ranged defence of every member within range, the best of the
+-- group's leaders counting. Players' accounts of the commands, no numbers;
+-- the range is reconstructed.
+rules.SQUAD_RANGE = 64
+
+-- Creatures' special attacks, poison and disease --------------------------------
+
+-- The creature tables name up to two special attacks for each creature
+-- (both guides; the zone passes them as attacker.specials, from the
+-- spec_atk_1 and spec_atk_2 attributes, "Stun Attack", "Mild Poison"...).
+-- A creature uses one on CREATURE_SPECIAL_CHANCE percent of its attacks;
+-- on a hit, its effect lands with CREATURE_EFFECT_CHANCE percent less the
+-- defender's defence mod (stun_defense...), as a player's special. Neither
+-- guide gives either chance: reconstructed.
+rules.CREATURE_SPECIAL_CHANCE = 25
+rules.CREATURE_EFFECT_CHANCE = 50
+rules.CREATURE_SPECIALS = {
+  ["Stun"] = { effect = "stun" },
+  ["Dizzy"] = { effect = "dizzy" },
+  ["Blind"] = { effect = "blind" },
+  ["Intimidation"] = { effect = "intimidate" },
+  ["Knockdown"] = { effect = "knockdown" },
+  ["Posture Down"] = { effect = "posture_down" },
+  ["Mild Poison"] = { dot = "poison", strength = 10 },
+  ["Medium Poison"] = { dot = "poison", strength = 25 },
+  ["Strong Poison"] = { dot = "poison", strength = 50 },
+  ["Mild Disease"] = { dot = "disease", strength = 10 },
+  ["Medium Disease"] = { dot = "disease", strength = 25 },
+  ["Strong Disease"] = { dot = "disease", strength = 50 },
+}
+-- Poison and disease: damage over time (the strength each tick), like
+-- bleeding. Poison drains health; disease wounds a pool at random (it
+-- lowers the pool's maximum until a medic heals it). Neither guide
+-- describes them beyond their names; all of this is reconstructed. A new
+-- dose keeps the stronger and the longer. Both end at incapacitation or
+-- death.
+rules.DOTS = {
+  poison = { pool = "health", interval = 5, duration = 60, wound = false },
+  disease = { interval = 10, duration = 120, wound = true },
+}
 
 -- A hit wounds with the weapon's wound chance (p. 389: "Wound%"); a wound
 -- lowers the pool's maximum until healed (p. 86). The guide gives no wound
@@ -271,6 +465,16 @@ local function sumMods(side, names)
   return total
 end
 
+-- The weapon's own mod with the suffix ("_accuracy", "_speed"), as a list
+-- for sumMods; nil if it has none.
+function rules.weaponMods(weapon, suffix)
+  local base = weapon and rules.WEAPON_MODS[weapon.kind or ""]
+  if not base then
+    return nil
+  end
+  return { base .. suffix }
+end
+
 function rules.isRanged(weapon)
   return weapon ~= nil and rules.RANGED[weapon.group] == true
 end
@@ -322,6 +526,7 @@ function rules.accuracy(a)
   if weapon then
     total = total + rules.rangeMod(weapon, math.max((a.distance or 0) - rules.RANGE_ALLOWANCE, 0))
     total = total + sumMods(attacker, rules.ACCURACY_MODS[weapon.group])
+    total = total + sumMods(attacker, rules.weaponMods(weapon, "_accuracy"))
   end
   total = total + (rules.ATTACKER_POSTURE[attacker.posture or "standing"] or 0)
   local ranged = rules.isRanged(weapon)
@@ -330,9 +535,13 @@ function rules.accuracy(a)
   total = total - sumMods(defender, ranged and rules.RANGED_DEFENSE_MODS or rules.MELEE_DEFENSE_MODS)
   -- A special's to-hit modifier (the special moves table, pp. 76-83).
   total = total + (a.accuracy_bonus or 0)
-  -- The defender's states (intimidated...).
+  -- The defender's and the attacker's states (intimidated, stunned,
+  -- blinded...).
   for state in pairs(defender.states or {}) do
     total = total + (rules.DEFENDER_STATE_MODS[state] or 0)
+  end
+  for state in pairs(attacker.states or {}) do
+    total = total + (rules.ATTACKER_STATE_MODS[state] or 0)
   end
   -- Self buffs: the attacker's berserk; the defender's berserk and Center
   -- of Being.
@@ -341,6 +550,11 @@ function rules.accuracy(a)
   total = total + (attackerBuffs.berserk or 0) * rules.BERSERK_TO_HIT
   total = total + (defenderBuffs.berserk or 0) * rules.BERSERK_DEFENSE_PENALTY
   total = total - (defenderBuffs.center_of_being or 0) * rules.CENTER_OF_BEING_DEFENSE
+  -- Aim and Take Cover (Marksman).
+  total = total + (attackerBuffs.aim or 0)
+  if ranged and defender.posture ~= "standing" then
+    total = total - (defenderBuffs.take_cover or 0)
+  end
   return total
 end
 
@@ -384,8 +598,87 @@ function rules.armorPassThrough(defender, damageType)
   return 1 - effectiveness / 100
 end
 
+-- The body part a hit on this pool lands on; roll in [0, 1). Nil for a
+-- pool without parts.
+function rules.hitLocation(pool, roll)
+  local parts = rules.HIT_LOCATIONS[pool]
+  if not parts or #parts == 0 then
+    return nil
+  end
+  return parts[math.min(#parts, math.floor(roll * #parts) + 1)]
+end
+
+-- One worn piece's effectiveness against a damage type, in percent.
+-- piece: { kind, effectiveness, special_effectiveness } (the last two
+-- crafted, absent or 0 for none).
+-- The encumbrance (health, action, mind) of a piece of a kind nobody
+-- crafted, worn over the location.
+function rules.armorEncumbrance(kind, location)
+  local weight = rules.ARMOR_WEIGHT[kind or ""] or rules.DEFAULT_ARMOR_WEIGHT
+  local share = (rules.ARMOR_ENCUMBRANCE_SHARE[location or ""] or 0) * weight
+  local suit = rules.ARMOR_SUIT_ENCUMBRANCE
+  return math.floor(suit.health * share + 0.5), math.floor(suit.action * share + 0.5),
+         math.floor(suit.mind * share + 0.5)
+end
+
+function rules.pieceEffectiveness(piece, damageType)
+  local kind = rules.ARMOR_KINDS[piece.kind or ""] or rules.DEFAULT_ARMOR_KIND
+  local generic = kind.generic or 0
+  if piece.effectiveness and piece.effectiveness > 0 then
+    generic = piece.effectiveness
+  end
+  local value = damageType and kind[damageType]
+  if value == nil then
+    return generic
+  end
+  if value == 0 then
+    return 0
+  end
+  if piece.special_effectiveness and piece.special_effectiveness > 0 then
+    return piece.special_effectiveness
+  end
+  -- A crafted piece better than the table's generic value keeps its
+  -- special protection at least as far above it.
+  return math.max(value, generic)
+end
+
+-- The armour a player wears where a hit lands: its rating and
+-- effectiveness by damage type, as a creature's (armor_rating, armor). The
+-- best piece over that part counts. Nil when nothing covers it.
+function rules.wornArmor(defender, location, damageType)
+  local worn = defender and defender.worn
+  if not worn or not location then
+    return nil
+  end
+  local best
+  for _, piece in ipairs(worn) do
+    for _, part in ipairs(piece.locations or {}) do
+      if part == location then
+        local e = rules.pieceEffectiveness(piece, damageType)
+        if not best or e > best.effectiveness then
+          local rating = piece.armor_rating
+          if not rating or rating <= 0 then
+            rating = rules.WORN_ARMOR_RATING
+          end
+          best = { effectiveness = e, rating = rating, kind = piece.kind }
+        end
+      end
+    end
+  end
+  if not best then
+    return nil
+  end
+  local armor = {}
+  if damageType then
+    armor[damageType] = best.effectiveness
+  end
+  return { armor_rating = best.rating, armor = armor, kind = best.kind }
+end
+
 -- Damage of a hit; roll in [0, 1) picks it within the weapon's range.
-function rules.damage(a, roll)
+-- location: where it lands on a player (rules.hitLocation); the armour
+-- worn there replaces the defender's own.
+function rules.damage(a, roll, location)
   local weapon = a.weapon or {}
   local min = weapon.min_damage or 1
   local max = weapon.max_damage or min
@@ -395,8 +688,15 @@ function rules.damage(a, roll)
   local buffs = a.attacker and a.attacker.buffs or {}
   damage = damage * (1 + (buffs.berserk or 0) * rules.BERSERK_DAMAGE)
   local defender = a.defender or {}
+  if defender.worn then
+    defender = rules.wornArmor(defender, location, weapon.damage_type) or {}
+  end
   damage = damage * rules.armorRatingFactor(weapon.armor_piercing, defender.armor_rating)
   damage = damage * rules.armorPassThrough(defender, weapon.damage_type)
+  if rules.isRanged(weapon) then
+    local level = sumMods(a.defender, { "ranged_damage_mitigation" })
+    damage = damage * (1 - (rules.RANGED_MITIGATION[level] or 0) / 100)
+  end
   damage = math.floor(damage + 0.5)
   if damage < 1 then damage = 1 end
   return damage
@@ -431,6 +731,7 @@ function rules.delay(a)
   end
   if weapon then
     local mods = sumMods(a.attacker, rules.SPEED_MODS[weapon.group])
+    + sumMods(a.attacker, rules.weaponMods(weapon, "_speed"))
     speed = speed * (1 - mods * rules.SPEED_PER_POINT)
   end
   speed = speed * (a.delay_multiplier or 1)
@@ -506,13 +807,63 @@ function rules.effects(a, roll)
   return landed
 end
 
+-- The special a creature with these specials uses on this attack, given
+-- two rolls in [0, 1): its name ("Mild Poison"), or nil for a plain attack.
+function rules.creatureSpecial(specials, roll, pick)
+  if not specials or #specials == 0 or roll * 100 >= rules.CREATURE_SPECIAL_CHANCE then
+    return nil
+  end
+  local name = specials[math.min(#specials, math.floor(pick * #specials) + 1)]
+  name = string.gsub(name or "", " Attack$", "")
+  if not rules.CREATURE_SPECIALS[name] then
+    return nil
+  end
+  return name
+end
+
+-- The poison or disease a creature special leaves: kind, pool ("" for a
+-- random one), per tick, interval and duration in seconds, wound or damage.
+function rules.dot(special, poolRoll)
+  local s = rules.CREATURE_SPECIALS[special or ""]
+  local dot = s and s.dot and rules.DOTS[s.dot]
+  if not dot then
+    return nil
+  end
+  local pool = dot.pool
+  if not pool then
+    local pools = { "health", "action", "mind" }
+    pool = pools[math.min(3, math.floor(poolRoll * 3) + 1)]
+  end
+  return { kind = s.dot, pool = pool, per_tick = s.strength, interval = dot.interval,
+           duration = dot.duration, wound = dot.wound }
+end
+
 function rules.attack(a)
+  -- A creature may use one of its special attacks (rules.CREATURE_SPECIALS).
+  local special
+  if a.attacker and a.attacker.specials then
+    special = rules.creatureSpecial(a.attacker.specials, math.random(), math.random())
+    local s = special and rules.CREATURE_SPECIALS[special]
+    if s and s.effect then
+      a.effects = a.effects or {}
+      a.effects[s.effect] = { chance = rules.CREATURE_EFFECT_CHANCE, duration = 0 }
+    end
+  end
   local chance = rules.hitChance(a)
-  local result = { chance = chance, delay = rules.delay(a) }
+  local result = { chance = chance, delay = rules.delay(a), special = special }
   result.hit = math.random() * 100 < chance
+  if result.hit and special then
+    result.dot = rules.dot(special, math.random())
+  end
   if result.hit then
-    result.damage = rules.damage(a, math.random())
+    local damageRoll = math.random()
     result.pool = rules.pool(a, math.random())
+    if a.defender and a.defender.worn then
+      result.location = rules.hitLocation(result.pool, math.random())
+      local worn = rules.wornArmor(a.defender, result.location, a.weapon and a.weapon.damage_type)
+      result.armor = worn and worn.kind or "none"
+    end
+    result.damage = rules.damage(a, damageRoll, result.location)
     result.effects = rules.effects(a, math.random)
     result.wound = rules.wound(a, result.damage, math.random())
     result.bleed, result.bleed_interval, result.bleed_duration = rules.bleed(a, result.pool, result.wound)
@@ -600,6 +951,16 @@ function rules.selfBuff(name, a)
   if berserk then
     return "berserk", berserk.strength + sumMods(a.attacker, { "berserk" }), berserk.duration
   end
+  if name == "aim" then
+    local group = a.weapon and a.weapon.group or "unarmed"
+    if not rules.isRanged(a.weapon) then
+      return nil, "ranged"
+    end
+    return "aim", rules.AIM_BONUS + sumMods(a.attacker, { "aim", rules.AIM_MODS[group] }), rules.AIM_DURATION
+  end
+  if name == "takecover" then
+    return "take_cover", rules.TAKE_COVER_DEFENSE + sumMods(a.attacker, { "take_cover" }), rules.TAKE_COVER_DURATION
+  end
   if name == "centerofbeing" then
     local group = a.weapon and a.weapon.group or "unarmed"
     if not rules.CENTER_OF_BEING_GROUPS[group] then
@@ -614,6 +975,29 @@ function rules.selfBuff(name, a)
     return "center_of_being", efficacy, duration
   end
   return nil, "unknown"
+end
+
+-- Why a.attacker may not attack a.defender now, or nil: "prone_point_blank"
+-- when prone with a ranged weapon at point blank range (p. 73).
+function rules.refusal(a)
+  local attacker = a.attacker or {}
+  local distance = math.max((a.distance or 0) - rules.RANGE_ALLOWANCE, 0)
+  if attacker.posture == "prone" and rules.isRanged(a.weapon) and distance < rules.POINT_BLANK_RANGE then
+    return "prone_point_blank"
+  end
+  local needs = rules.SPECIAL_WEAPONS[a.command or ""]
+  if needs and not needs[(a.weapon or {}).kind or ""] then
+    return "wrong_weapon"
+  end
+  return nil
+end
+
+-- Whether a dizzy creature changing posture falls; roll in [0, 1). Its
+-- chance in percent as the second value.
+function rules.dizzyFall(side, roll)
+  local chance = rules.DIZZY_FALL_CHANCE - sumMods(side, { "dizzy_defense" })
+  chance = math.max(0, math.min(100, chance))
+  return roll * 100 < chance, chance
 end
 
 -- The count-th incap within the window (1 for the first): whether it kills,

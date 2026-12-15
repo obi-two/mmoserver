@@ -25,11 +25,15 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 ---------------------------------------------------------------------------------------
 */
 #include "Ham.h"
+
+#include <vector>
 #include "CreatureObject.h"
 #include "PlayerObject.h"
 #include "WorldConfig.h"
 #include "WorldManager.h"
 #include "MessageLib/MessageLib.h"
+
+#include <algorithm>
 //===========================================================================
 
 Ham::Ham()
@@ -49,7 +53,9 @@ Ham::Ham()
     , mNextWoundsUpdateInterval(0)
     , mFirstUpdateCounterChange(false)
     , mRegenerating(false)
+    , mEncumbranceUpdateCounter(3)
 {
+    mArmorEncumbrance[0] = mArmorEncumbrance[1] = mArmorEncumbrance[2] = 0;
     HamProperty* p[] = {&mHealth,&mStrength,&mConstitution,&mAction,&mQuickness,&mStamina,&mMind,&mFocus,&mWillpower};
     mHamBars = HamBars(p,p + 9);
 
@@ -76,7 +82,9 @@ Ham::Ham(CreatureObject* parent,uint32 bf)
     , mNextWoundsUpdateInterval(0)
     , mFirstUpdateCounterChange(false)
     , mRegenerating(false)
+    , mEncumbranceUpdateCounter(3)
 {
+    mArmorEncumbrance[0] = mArmorEncumbrance[1] = mArmorEncumbrance[2] = 0;
     HamProperty* p[] = {&mHealth,&mStrength,&mConstitution,&mAction,&mQuickness,&mStamina,&mMind,&mFocus,&mWillpower};
     mHamBars = HamBars(p,p + 9);
 
@@ -838,4 +846,73 @@ int32			Ham::getActionRegenRate()
 int32			Ham::getMindRegenRate()
 {
     return mMindRegenRate;
+}
+
+//===========================================================================
+//
+// Worn armour's encumbrance: lowers the pool's secondary attributes, which
+// do not regenerate, so their current value follows their maximum.
+//
+
+void Ham::setArmorEncumbrance(int32 health, int32 action, int32 mind, bool sendUpdate)
+{
+    int32 values[3] = { health, action, mind };
+    static const uint8 kBars[3][2] = {
+        { HamBar_Strength, HamBar_Constitution },
+        { HamBar_Quickness, HamBar_Stamina },
+        { HamBar_Focus, HamBar_Willpower },
+    };
+
+    bool changed = false;
+    std::vector<uint8> moved;
+    for (uint8 pool = 0; pool < 3; ++pool)
+    {
+        int32 value = values[pool] < 0 ? 0 : values[pool];
+        if (value != mArmorEncumbrance[pool])
+        {
+            changed = true;
+            mArmorEncumbrance[pool] = value;
+        }
+
+        // Always: a value saved under heavier armour (on logout, say) comes
+        // back up to the maximum.
+        for (uint8 j = 0; j < 2; ++j)
+        {
+            uint8 barIndex = kBars[pool][j];
+            HamProperty* bar = mHamBars[barIndex];
+            // Never below 1.
+            int32 room = bar->getMaxHitPoints() - bar->getWounds() - 1;
+            bar->setEncumbrance(std::max(0, std::min(value, room)));
+            bar->calcModifiedHitPoints();
+            if (bar->getCurrentHitPoints() != bar->getModifiedHitPoints())
+            {
+                bar->setCurrentHitPoints(bar->getModifiedHitPoints());
+                moved.push_back(barIndex);
+            }
+        }
+    }
+
+    if (!changed && moved.empty())
+    {
+        return;
+    }
+    updateRegenRates();
+    checkForRegen();
+
+    if (!sendUpdate || !mParent)
+    {
+        return;
+    }
+    // The encumbrance first: the client caps a current value at the maximum
+    // less the encumbrance it knows, so a value going back up after armour
+    // comes off would be held down by the old encumbrance.
+    PlayerObject* player = dynamic_cast<PlayerObject*>(mParent);
+    if (changed && player)
+    {
+        gMessageLib->sendEncumbranceDeltasCreo4(player);
+    }
+    for (size_t i = 0; i < moved.size(); ++i)
+    {
+        gMessageLib->sendCurrentHitpointDeltasCreo6_Single(mParent, moved[i]);
+    }
 }

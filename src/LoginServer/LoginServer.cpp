@@ -69,7 +69,17 @@ LoginServer::LoginServer(int argc, char* argv[])
 	config_files.push_back("config/loginserver.cfg");
 	configuration_options_description_.add_options()
 		("AutoCreateAccounts", boost::program_options::value<bool>()->default_value(false),
-		 "Create an account for an unknown username at login, with the password typed (test servers only).");
+		 "Create an account for an unknown username at login, with the password typed (test servers only).")
+		("LoginAttemptsPerAddress", boost::program_options::value<uint32_t>()->default_value(5),
+		 "Logins one address may try per LoginAddressWindowSeconds (0: no limit).")
+		("LoginAddressWindowSeconds", boost::program_options::value<uint32_t>()->default_value(60),
+		 "The window for LoginAttemptsPerAddress.")
+		("LoginFailuresPerAccount", boost::program_options::value<uint32_t>()->default_value(10),
+		 "Wrong passwords that lock an account for LoginAccountLockMinutes (0: never locks).")
+		("LoginAccountLockMinutes", boost::program_options::value<uint32_t>()->default_value(15),
+		 "How long an account stays locked after too many wrong passwords.")
+		("LoginChecksPerSecond", boost::program_options::value<uint32_t>()->default_value(10),
+		 "Password checks the whole server starts per second; each costs about 64 MB (0: no limit).");
 	LoadOptions_(argc, argv, config_files);
 
     // Initialize our modules.
@@ -112,6 +122,17 @@ LoginServer::LoginServer(int argc, char* argv[])
 
     mLoginManager = new LoginManager(mDatabase);
     mLoginManager->setAutoCreateAccounts(configuration_variables_map_["AutoCreateAccounts"].as<bool>());
+
+    LoginThrottle::Limits limits;
+    limits.attemptsPerAddress = configuration_variables_map_["LoginAttemptsPerAddress"].as<uint32_t>();
+    limits.addressWindowMs = uint64_t(configuration_variables_map_["LoginAddressWindowSeconds"].as<uint32_t>()) * 1000;
+    limits.failuresPerAccount = configuration_variables_map_["LoginFailuresPerAccount"].as<uint32_t>();
+    limits.accountWindowMs = uint64_t(configuration_variables_map_["LoginAccountLockMinutes"].as<uint32_t>()) * 60 * 1000;
+    limits.checksPerSecond = configuration_variables_map_["LoginChecksPerSecond"].as<uint32_t>();
+    mLoginManager->setThrottleLimits(limits);
+    LOG(WARNING) << "Login limits: " << limits.attemptsPerAddress << " per address per " << limits.addressWindowMs / 1000
+                 << "s, account lock after " << limits.failuresPerAccount << " wrong passwords, "
+                 << limits.checksPerSecond << " checks/s server-wide";
     LOG(WARNING) << "Unknown usernames " << (configuration_variables_map_["AutoCreateAccounts"].as<bool>()
         ? "create accounts (AutoCreateAccounts)" : "are refused; create accounts with setup.sh add-account");
 

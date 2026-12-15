@@ -60,10 +60,10 @@ heal, trade) are in place. The gaps are in three areas:
 | HAM, to-hit, damage, weapons, postures, states | Tested | Rules in `data/script/combat/rules.lua`; `docs/COMBAT.md` |
 | Specials, including area and cone attacks | Tested | Migrations 010, 012, 013 |
 | Wounds, battle fatigue, bleeding | Tested | |
-| Players' worn armour in combat | Missing | Needs the 2004 guide, pp. 168-169 |
-| Encumbrance | Missing | |
-| Dizzy, knockdown, stun, blind, intimidate | Partial | Brawler moves tested; the rest of the states not reviewed |
-| Poison and disease (damage over time) | Missing | |
+| Players' worn armour in combat | Code | By hit location, the armour table (p. 394) and crafted effectiveness; `docs/COMBAT.md`. Not armour condition. The 2004 guide's pp. 168-169 still to check against |
+| Encumbrance | Code | Worn armour lowers the secondary attributes; to check in the client |
+| Dizzy, knockdown, stun, blind, intimidate | Code | Brawler moves tested; stunned, blinded, dizzy falls, Aim, Take Cover and the prone point-blank rule in the rules (`docs/COMBAT.md`, "States"). Aggressive, alert, evading, rallied, tumbling come with their professions |
+| Poison and disease (damage over time) | Code | From creatures' special attacks (which now land their states too); `docs/COMBAT.md`. Cured by the doctor's Cure Poison and Cure Disease with cure packs. Not yet: area cures, Combat Medic's packs |
 | Duels | Code | |
 | Incapacitation, death, cloning | Tested | #24 |
 | Insurance and item decay | Partial | `InsuranceTerminal.cpp` exists; decay on death not checked |
@@ -73,10 +73,10 @@ heal, trade) are in place. The gaps are in three areas:
 
 | System | State | Notes |
 |---|---|---|
-| Faction points and standing | Partial | Stored per character (`character_faction`); points earned only in code paths not checked |
-| Joining a faction, rank, recruiters | Missing | |
-| Overt and covert, TEF, faction PvP | Missing | `CombatManager.cpp`: "both need to be overt (TODO)" |
-| Faction bases, battlefields, GCW planet control | Missing | |
+| Faction points and standing | Done | From kills and faction missions, spent on ranks (#34, `docs/FACTIONS.md`) |
+| Joining a faction, rank, recruiters | Done | Recruiters, ranks from `rank.iff`, training and requisition (#34) |
+| Overt and covert, TEF, faction PvP | Partial | Covert and overt, PvP between Special Forces (#34); TEF not yet |
+| Faction bases, battlefields, GCW planet control | Partial | City garrisons and a war score per planet (#34); bases and battlefields missing |
 
 ### Professions
 
@@ -86,7 +86,7 @@ the boxes give is below.
 | Profession | State | Notes |
 |---|---|---|
 | Marksman, brawler, and the weapon elites (pistoleer, rifleman, carbineer, fencer, swordsman, pikeman, TKA) | Partial | Specials and moves tested; elite reviews and cones still to do |
-| Medic, doctor, combat medic | Partial | Healing, wounds, First Aid tested; stimpacks (#25), buffs, poison and disease to review |
+| Medic, doctor, combat medic | Partial | Healing, wounds, First Aid tested; stimpack fixes, Cure Poison/Disease, Heal State, Heal Enhance and Extinguish Fire in code (#25); Revive, area cures and resistance packs still to do |
 | Entertainer, dancer, musician | Tested | Including healing mind and battle fatigue |
 | Image designer | Code | `ImageDesignManager.cpp` (937 lines) |
 | Artisan and the crafting professions | Code | Crafting, experimentation and schematics are the largest system |
@@ -96,8 +96,8 @@ the boxes give is below.
 | Bio-engineer | Stub | 53 lines |
 | Bounty hunter | Stub | No bounty missions or player bounties |
 | Smuggler | Stub | Feign death only; no slicing or spice |
-| Commando | Stub | |
-| Squad leader | Stub | 108 lines; group buffs not done |
+| Commando | Partial | Heavy and thrown weapon mods, flame and acid specials, Ranged Damage Mitigation, grenades with a blast (`docs/COMBAT.md`); no weapon certifications yet |
+| Squad leader | Partial | Sysgroup, Steady Aim, Volley Fire, Form Up, Retreat and the group defence mods (`docs/COMBAT.md`); Rally and Boost Morale not in; leader not checked |
 | Politician | Missing | Needs player cities |
 | Merchant | Missing | Needs vendors |
 | Architect, armoursmith, weaponsmith, droid engineer, tailor, chef | Code | Through crafting; droids as pets missing |

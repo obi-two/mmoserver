@@ -177,6 +177,46 @@ TEST_F(CombatRulesTest, ArmourRatingFollowsTheGuide) {
     EXPECT_DOUBLE_EQ(0.25, eval("rules.armorRatingFactor(0, 2)"));
 }
 
+TEST_F(CombatRulesTest, UncraftedArmourEncumbranceSplitsTheSuit) {
+    // A composite chest plate carries 30% of the suit: 195 health, 20 mind,
+    // inside the crafted composite chest's range.
+    EXPECT_DOUBLE_EQ(195, eval("(rules.armorEncumbrance('composite', 'chest'))"));
+    EXPECT_DOUBLE_EQ(20, eval("select(3, rules.armorEncumbrance('composite', 'chest'))"));
+    // Unknown kinds take the default weight; unknown places carry nothing.
+    EXPECT_DOUBLE_EQ(36, eval("(rules.armorEncumbrance('nosuchkind', 'head'))"));
+    EXPECT_DOUBLE_EQ(0, eval("(rules.armorEncumbrance('composite', 'tail'))"));
+    // The shares make up one whole suit.
+    run("total = 0 for _, v in pairs(rules.ARMOR_ENCUMBRANCE_SHARE) do total = total + v end");
+    EXPECT_NEAR(1, eval("total"), 1e-9);
+}
+
+TEST_F(CombatRulesTest, CommandoWeaponsUseTheirOwnMods) {
+    // Novice Commando: +10 heavy_flame_thrower_accuracy, on top of the group's.
+    run("ft = { group = 'flamethrower', kind = 'rifle_flame_thrower', min_damage = 100, max_damage = 100 }"
+        " a = { weapon = ft, distance = 10, attacker = { posture = 'standing',"
+        " skill_mods = { ranged_accuracy = 5, heavy_flame_thrower_accuracy = 10 } },"
+        " defender = { posture = 'standing' } }");
+    run("b = { weapon = { group = 'flamethrower', min_damage = 100, max_damage = 100 }, distance = 10,"
+        " attacker = a.attacker, defender = a.defender }");
+    EXPECT_DOUBLE_EQ(10, eval("rules.accuracy(a) - rules.accuracy(b)"));
+    EXPECT_DOUBLE_EQ(0, eval("rules.weaponMods({ kind = 'cdef_pistol' }, '_speed') == nil and 0 or 1"));
+    // Grenades are thrown, ranged weapons.
+    EXPECT_DOUBLE_EQ(1, eval("rules.isRanged({ group = 'thrown' }) and 1 or 0"));
+}
+
+TEST_F(CombatRulesTest, RangedDamageMitigationAndAcidSpecials) {
+    run("a = { weapon = { group = 'rifle', min_damage = 100, max_damage = 100 },"
+        " attacker = {}, defender = { skill_mods = { ranged_damage_mitigation = 2 } } }");
+    EXPECT_DOUBLE_EQ(80, eval("rules.damage(a, 0)"));
+    run("a.weapon.group = 'onehandmelee'");
+    EXPECT_DOUBLE_EQ(100, eval("rules.damage(a, 0)"));
+    // The acid specials need the acid rifle.
+    run("s = { command = 'fireacidsingle1', weapon = { group = 'rifle', kind = 't21' }, attacker = {} }");
+    EXPECT_EQ("wrong_weapon", evalString("rules.refusal(s)"));
+    run("s.weapon.kind = 'rifle_acid_beam'");
+    EXPECT_DOUBLE_EQ(1, eval("rules.refusal(s) == nil and 1 or 0"));
+}
+
 TEST_F(CombatRulesTest, DamageSpansTheWeaponAndAppliesArmour) {
     run(kCdefLua);
     run("a = { weapon = cdef, attacker = {}, defender = {} }");
@@ -192,6 +232,239 @@ TEST_F(CombatRulesTest, DamageSpansTheWeaponAndAppliesArmour) {
     // Never less than 1.
     run("a.defender = { armor = { energy = 100 } }");
     EXPECT_DOUBLE_EQ(1, eval("rules.damage(a, 0.5)"));
+}
+
+TEST_F(CombatRulesTest, HitsOnPlayersLandOnABodyPartOfThePool) {
+    EXPECT_EQ("head", evalString("rules.hitLocation('mind', 0)"));
+    EXPECT_EQ("head", evalString("rules.hitLocation('mind', 0.9999)"));
+    EXPECT_EQ("legs", evalString("rules.hitLocation('action', 0)"));
+    EXPECT_EQ("feet", evalString("rules.hitLocation('action', 0.5)"));
+    EXPECT_EQ("chest", evalString("rules.hitLocation('health', 0)"));
+    EXPECT_EQ("hands", evalString("rules.hitLocation('health', 0.9999)"));
+    EXPECT_EQ("nil", evalString("tostring(rules.hitLocation('force', 0.5))"));
+}
+
+TEST_F(CombatRulesTest, ArmourKindsFollowTheGuidesTable) {
+    // An Empire Divided p. 394: composite 20 generic, nothing against stun.
+    EXPECT_DOUBLE_EQ(20, eval("rules.pieceEffectiveness({ kind = 'composite' }, 'energy')"));
+    EXPECT_DOUBLE_EQ(0, eval("rules.pieceEffectiveness({ kind = 'composite' }, 'stun')"));
+    // Bone: 20 against energy (special), 0 against kinetic, 10 against electricity.
+    EXPECT_DOUBLE_EQ(20, eval("rules.pieceEffectiveness({ kind = 'bone' }, 'energy')"));
+    EXPECT_DOUBLE_EQ(0, eval("rules.pieceEffectiveness({ kind = 'bone' }, 'kinetic')"));
+    EXPECT_DOUBLE_EQ(10, eval("rules.pieceEffectiveness({ kind = 'bone' }, 'elemental_electrical')"));
+    // Crafted: its effectiveness replaces the generic value, its special
+    // effectiveness the special protections; vulnerabilities stay.
+    EXPECT_DOUBLE_EQ(35, eval("rules.pieceEffectiveness({ kind = 'composite', effectiveness = 35 }, 'kinetic')"));
+    EXPECT_DOUBLE_EQ(0, eval("rules.pieceEffectiveness({ kind = 'composite', effectiveness = 35 }, 'stun')"));
+    EXPECT_DOUBLE_EQ(35, eval("rules.pieceEffectiveness({ kind = 'chitin', effectiveness = 35 }, 'kinetic')"));
+    EXPECT_DOUBLE_EQ(50, eval("rules.pieceEffectiveness({ kind = 'chitin', effectiveness = 35, special_effectiveness = 50 }, 'kinetic')"));
+    // Kinds the table lacks.
+    EXPECT_DOUBLE_EQ(15, eval("rules.pieceEffectiveness({ kind = 'ris' }, 'energy')"));
+}
+
+TEST_F(CombatRulesTest, WornArmourProtectsWhereItIsWorn) {
+    run(kCdefLua);
+    run("a = { weapon = cdef, attacker = {}, defender = { kind = 'player', worn = {"
+        " { kind = 'composite', locations = { 'chest' }, armor_rating = 0, effectiveness = 40 },"
+        " { kind = 'bone', locations = { 'head' }, armor_rating = 0 } } } }");
+    // Nothing on the legs: the full 65.
+    EXPECT_DOUBLE_EQ(65, eval("rules.damage(a, 0.5, 'legs')"));
+    // The chest plate: light (half against an unrated weapon), 40% energy: 19.5.
+    EXPECT_DOUBLE_EQ(20, eval("rules.damage(a, 0.5, 'chest')"));
+    // The bone helmet: light, 20% energy: 26.
+    EXPECT_DOUBLE_EQ(26, eval("rules.damage(a, 0.5, 'head')"));
+    // A player wearing nothing takes the full damage, wherever it lands.
+    run("a.defender = { kind = 'player', worn = {} }");
+    EXPECT_DOUBLE_EQ(65, eval("rules.damage(a, 0.5, 'chest')"));
+}
+
+TEST_F(CombatRulesTest, WornArmourFromCpp) {
+    CombatAttack attack;
+    attack.attacker.kind = "creature";
+    attack.attacker.toHit = 95;
+    attack.defender.kind = "player";
+    attack.defender.hasWorn = true;
+    CombatArmorPiece helmet;
+    helmet.kind = "composite";
+    helmet.locations.push_back("head");
+    helmet.effectiveness = 50;
+    attack.defender.worn.push_back(helmet);
+    attack.weapon = noobCdef();
+    attack.weapon.damageType = "kinetic";
+    attack.pool = "mind";
+    attack.distance = 10;
+
+    for (int i = 0; i < 50; ++i) {
+        CombatOutcome outcome = rules_.attack(attack);
+        ASSERT_TRUE(outcome.ok);
+        if (outcome.hit) {
+            EXPECT_EQ("head", outcome.location);
+            EXPECT_EQ("composite", outcome.armor);
+            // 50-80, light armour halves it, 50% kinetic: 13-20.
+            EXPECT_GE(outcome.damage, 12);
+            EXPECT_LE(outcome.damage, 20);
+        }
+    }
+
+    // Creatures have no body parts.
+    attack.defender = CombatSide();
+    CombatOutcome outcome = rules_.attack(attack);
+    ASSERT_TRUE(outcome.ok);
+    EXPECT_EQ("", outcome.location);
+}
+
+TEST_F(CombatRulesTest, StunnedAndBlindedChangeTheOdds) {
+    run(kCdefLua);
+    run("a = { weapon = cdef, distance = 17, attacker = {}, defender = {} }");
+    double base = eval("rules.accuracy(a)");
+    run("a.defender.states = { stunned = true }");
+    EXPECT_DOUBLE_EQ(base + 10, eval("rules.accuracy(a)"));
+    run("a.defender.states = { blinded = true }");
+    EXPECT_DOUBLE_EQ(base + 10, eval("rules.accuracy(a)"));
+    run("a.defender.states = {}; a.attacker.states = { blinded = true }");
+    EXPECT_DOUBLE_EQ(base - 20, eval("rules.accuracy(a)"));
+}
+
+TEST_F(CombatRulesTest, AimNeedsARangedWeaponAndAddsToTheNextAttack) {
+    run(kCdefLua);
+    // Two Marksman support boxes (+10 aim each), Pistoleer (+3 pistol_aim).
+    run("a = { weapon = cdef, attacker = { skill_mods = { aim = 20, pistol_aim = 3 } } }");
+    run("buff, strength, duration = rules.selfBuff('aim', a)");
+    EXPECT_EQ("aim", evalString("buff"));
+    EXPECT_DOUBLE_EQ(33, eval("strength"));
+    EXPECT_DOUBLE_EQ(10, eval("duration"));
+    run("a.weapon = { group = 'unarmed' }; buff, reason = rules.selfBuff('aim', a)");
+    EXPECT_EQ("nil", evalString("tostring(buff)"));
+    EXPECT_EQ("ranged", evalString("reason"));
+    run("a = { weapon = cdef, distance = 17, attacker = {}, defender = {} }");
+    double base = eval("rules.accuracy(a)");
+    run("a.attacker.buffs = { aim = 33 }");
+    EXPECT_DOUBLE_EQ(base + 33, eval("rules.accuracy(a)"));
+}
+
+TEST_F(CombatRulesTest, TakeCoverDefendsAgainstRangedWhileDown) {
+    run(kCdefLua);
+    run("a = { attacker = { skill_mods = { take_cover = 20 } } }");
+    run("buff, strength, duration = rules.selfBuff('takecover', a)");
+    EXPECT_EQ("take_cover", evalString("buff"));
+    EXPECT_DOUBLE_EQ(30, eval("strength"));
+    EXPECT_DOUBLE_EQ(30, eval("duration"));
+    run("a = { weapon = cdef, distance = 17, attacker = {}, defender = { posture = 'kneeling' } }");
+    double base = eval("rules.accuracy(a)");
+    run("a.defender.buffs = { take_cover = 30 }");
+    EXPECT_DOUBLE_EQ(base - 30, eval("rules.accuracy(a)"));
+    // Standing up leaves cover.
+    run("a.defender.posture = 'standing'; a.defender.buffs = {}");
+    base = eval("rules.accuracy(a)");
+    run("a.defender.buffs = { take_cover = 30 }");
+    EXPECT_DOUBLE_EQ(base, eval("rules.accuracy(a)"));
+    // No cover against melee.
+    run("a.weapon = { group = 'onehandmelee' }; a.defender.posture = 'kneeling'; a.defender.buffs = {}");
+    base = eval("rules.accuracy(a)");
+    run("a.defender.buffs = { take_cover = 30 }");
+    EXPECT_DOUBLE_EQ(base, eval("rules.accuracy(a)"));
+}
+
+TEST_F(CombatRulesTest, NoPointBlankAttacksWhileProne) {
+    CombatAttack attack;
+    attack.attacker.posture = "prone";
+    attack.weapon = noobCdef();
+    attack.distance = 4;
+    EXPECT_EQ("prone_point_blank", rules_.refusal(attack));
+    attack.distance = 10;
+    EXPECT_EQ("", rules_.refusal(attack));
+    attack.distance = 4;
+    attack.attacker.posture = "kneeling";
+    EXPECT_EQ("", rules_.refusal(attack));
+    attack.attacker.posture = "prone";
+    attack.weapon.group = "onehandmelee";
+    EXPECT_EQ("", rules_.refusal(attack));
+}
+
+TEST_F(CombatRulesTest, DizzyCreaturesMayFall) {
+    EXPECT_TRUE(eval("rules.dizzyFall({}, 0.49) and 1 or 0") == 1);
+    EXPECT_TRUE(eval("rules.dizzyFall({}, 0.5) and 1 or 0") == 0);
+    EXPECT_DOUBLE_EQ(20, eval("select(2, rules.dizzyFall({ skill_mods = { dizzy_defense = 30 } }, 0))"));
+
+    CombatSide side;
+    side.skillMods["dizzy_defense"] = 100;
+    float chance = -1;
+    EXPECT_FALSE(rules_.dizzyFall(side, chance));
+    EXPECT_FLOAT_EQ(0, chance);
+
+    float seconds = 0;
+    EXPECT_TRUE(rules_.constant("POSTURE_EFFECT_DURATION", seconds));
+    EXPECT_FLOAT_EQ(5, seconds);
+    EXPECT_FALSE(rules_.constant("NO_SUCH_NUMBER", seconds));
+}
+
+TEST_F(CombatRulesTest, CreaturesUseTheirSpecialsSometimes) {
+    run("sp = { 'Stun Attack', 'Mild Poison' }");
+    EXPECT_EQ("Stun", evalString("rules.creatureSpecial(sp, 0, 0)"));
+    EXPECT_EQ("Mild Poison", evalString("rules.creatureSpecial(sp, 0.2, 0.9)"));
+    // Three attacks in four are plain.
+    EXPECT_EQ("nil", evalString("tostring(rules.creatureSpecial(sp, 0.25, 0))"));
+    EXPECT_EQ("nil", evalString("tostring(rules.creatureSpecial({}, 0, 0))"));
+    EXPECT_EQ("nil", evalString("tostring(rules.creatureSpecial({ 'Ranged Spit' }, 0, 0))"));
+}
+
+TEST_F(CombatRulesTest, PoisonDrainsHealthAndDiseaseWounds) {
+    run("d = rules.dot('Medium Poison', 0.9)");
+    EXPECT_EQ("poison", evalString("d.kind"));
+    EXPECT_EQ("health", evalString("d.pool"));
+    EXPECT_DOUBLE_EQ(25, eval("d.per_tick"));
+    EXPECT_DOUBLE_EQ(5, eval("d.interval"));
+    EXPECT_DOUBLE_EQ(60, eval("d.duration"));
+    EXPECT_DOUBLE_EQ(0, eval("d.wound and 1 or 0"));
+    run("d = rules.dot('Mild Disease', 0.9)");
+    EXPECT_EQ("disease", evalString("d.kind"));
+    EXPECT_EQ("mind", evalString("d.pool"));
+    EXPECT_DOUBLE_EQ(1, eval("d.wound and 1 or 0"));
+    EXPECT_EQ("nil", evalString("tostring(rules.dot('Stun', 0))"));
+}
+
+TEST_F(CombatRulesTest, CreatureSpecialsFromCpp) {
+    CombatAttack attack;
+    attack.attacker.kind = "creature";
+    attack.attacker.toHit = 95;
+    attack.attacker.specials.push_back("Strong Poison");
+    attack.defender.kind = "player";
+    attack.defender.hasWorn = true;
+    attack.weapon.minDamage = 10;
+    attack.weapon.maxDamage = 20;
+    int specials = 0, poisoned = 0;
+    for (int i = 0; i < 400; ++i) {
+        CombatOutcome outcome = rules_.attack(attack);
+        ASSERT_TRUE(outcome.ok);
+        if (!outcome.special.empty()) {
+            ++specials;
+            EXPECT_EQ("Strong Poison", outcome.special);
+            if (outcome.hit) {
+                ++poisoned;
+                EXPECT_EQ("poison", outcome.dotKind);
+                EXPECT_EQ(50, outcome.dotPerTick);
+                EXPECT_FALSE(outcome.dotWound);
+            }
+        } else {
+            EXPECT_EQ("", outcome.dotKind);
+        }
+    }
+    EXPECT_GT(specials, 60);
+    EXPECT_LT(specials, 140);
+    EXPECT_GT(poisoned, 0);
+
+    // A stun special lands its effect sometimes.
+    attack.attacker.specials.clear();
+    attack.attacker.specials.push_back("Stun Attack");
+    int stuns = 0;
+    for (int i = 0; i < 400; ++i) {
+        CombatOutcome outcome = rules_.attack(attack);
+        for (size_t j = 0; j < outcome.effects.size(); ++j) {
+            if (outcome.effects[j].first == "stun") ++stuns;
+        }
+    }
+    EXPECT_GT(stuns, 15);
+    EXPECT_LT(stuns, 90);
 }
 
 TEST_F(CombatRulesTest, PoolsFollowTheWeights) {

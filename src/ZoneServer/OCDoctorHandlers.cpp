@@ -29,6 +29,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ObjectControllerOpcodes.h"
 #include "ObjectControllerCommandMap.h"
 #include "MessageLib/MessageLib.h"
+#include "MedicManager.h"
+#include "PlayerObject.h"
 
 #include "DatabaseManager/Database.h"
 #include "DatabaseManager/DataBinding.h"
@@ -45,6 +47,17 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 void ObjectController::_handleHealState(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* Medic = dynamic_cast<PlayerObject*>(mObject);
+    if (!Medic)
+    {
+        return;
+    }
+    PlayerObject* Target = dynamic_cast<PlayerObject*>(Medic->getHealingTarget(Medic));
+    if (!Target)
+    {
+        Target = Medic;
+    }
+    gMedicManager->HealState(Medic, Target, cmdProperties, gMedicManager->handleMessage(message, "(blinded|dizzy|intimidated|stunned)"));
 }
 
 //=============================================================================================================================
@@ -54,6 +67,17 @@ void ObjectController::_handleHealState(uint64 targetId,Message* message,ObjectC
 
 void ObjectController::_handleCurePoison(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* Medic = dynamic_cast<PlayerObject*>(mObject);
+    if (!Medic)
+    {
+        return;
+    }
+    PlayerObject* Target = dynamic_cast<PlayerObject*>(Medic->getHealingTarget(Medic));
+    if (!Target)
+    {
+        Target = Medic;
+    }
+    gMedicManager->CureDot(Medic, Target, cmdProperties, "poison");
 }
 
 //=============================================================================================================================
@@ -63,6 +87,17 @@ void ObjectController::_handleCurePoison(uint64 targetId,Message* message,Object
 
 void ObjectController::_handleCureDisease(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* Medic = dynamic_cast<PlayerObject*>(mObject);
+    if (!Medic)
+    {
+        return;
+    }
+    PlayerObject* Target = dynamic_cast<PlayerObject*>(Medic->getHealingTarget(Medic));
+    if (!Target)
+    {
+        Target = Medic;
+    }
+    gMedicManager->CureDot(Medic, Target, cmdProperties, "disease");
 }
 
 //=============================================================================================================================
@@ -72,6 +107,17 @@ void ObjectController::_handleCureDisease(uint64 targetId,Message* message,Objec
 
 void ObjectController::_handleExtinguishFire(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* Medic = dynamic_cast<PlayerObject*>(mObject);
+    if (!Medic)
+    {
+        return;
+    }
+    PlayerObject* Target = dynamic_cast<PlayerObject*>(Medic->getHealingTarget(Medic));
+    if (!Target)
+    {
+        Target = Medic;
+    }
+    gMedicManager->ExtinguishFire(Medic, Target, cmdProperties);
 }
 
 //=============================================================================================================================
@@ -81,6 +127,17 @@ void ObjectController::_handleExtinguishFire(uint64 targetId,Message* message,Ob
 
 void ObjectController::_handleHealEnhance(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* Medic = dynamic_cast<PlayerObject*>(mObject);
+    if (!Medic)
+    {
+        return;
+    }
+    PlayerObject* Target = dynamic_cast<PlayerObject*>(Medic->getHealingTarget(Medic));
+    if (!Target)
+    {
+        Target = Medic;
+    }
+    gMedicManager->HealEnhance(Medic, Target, cmdProperties, gMedicManager->handleMessage(message, "(health|strength|constitution|action|quickness|stamina)"));
 }
 
 //=============================================================================================================================

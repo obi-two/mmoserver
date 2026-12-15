@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "WorldManager.h"
+#include "WornArmor.h"
 
 #include <sstream>
 
@@ -412,6 +413,7 @@ void WorldManager::warpPlanet(PlayerObject* playerObject, const glm::vec3& desti
 
 	// add us to the cell should we be in one (with our combat level)
 	playerObject->updateCombatLevel(false);
+	updateArmorEncumbrance(playerObject, false);
 	gSpatialIndexManager->createInWorld(playerObject);
 
 	// initialize at new position

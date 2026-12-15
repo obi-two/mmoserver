@@ -526,6 +526,14 @@ bool ObjectController::_processCommandQueue()
                 {
                     // Set up the cooldown time.
                     uint64 cooldown = attackDelay ? attackDelay : cmdProperties->mDefaultTime;
+                    // Putting on armour or a weapon (5 s and 3 s in the
+                    // command table) only holds the queue in combat; out of
+                    // combat a suit goes on as fast as it is clicked.
+                    if ((command == opOCtransferitemarmor || command == opOCtransferitemweapon)
+                        && !(dynamic_cast<CreatureObject*>(mObject) && dynamic_cast<CreatureObject*>(mObject)->states.checkState(CreatureState_Combat)))
+                    {
+                        cooldown = 0;
+                    }
                     if (mUnderrunTime < cooldown)
                     {
                         timeToNextCommand = (cooldown - mUnderrunTime);

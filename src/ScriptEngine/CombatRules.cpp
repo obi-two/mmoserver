@@ -91,12 +91,47 @@ void pushSide(lua_State* l, const CombatSide& side)
         setNumber(l, it->first.c_str(), it->second);
     }
     lua_setfield(l, -2, "buffs");
+
+    if (!side.specials.empty())
+    {
+        lua_newtable(l);
+        for (size_t i = 0; i < side.specials.size(); ++i)
+        {
+            lua_pushstring(l, side.specials[i].c_str());
+            lua_rawseti(l, -2, static_cast<int>(i + 1));
+        }
+        lua_setfield(l, -2, "specials");
+    }
+
+    if (side.hasWorn)
+    {
+        lua_newtable(l);
+        for (size_t i = 0; i < side.worn.size(); ++i)
+        {
+            const CombatArmorPiece& piece = side.worn[i];
+            lua_newtable(l);
+            setString(l, "kind", piece.kind);
+            setNumber(l, "armor_rating", piece.armorRating);
+            setNumber(l, "effectiveness", piece.effectiveness);
+            setNumber(l, "special_effectiveness", piece.specialEffectiveness);
+            lua_newtable(l);
+            for (size_t j = 0; j < piece.locations.size(); ++j)
+            {
+                lua_pushstring(l, piece.locations[j].c_str());
+                lua_rawseti(l, -2, static_cast<int>(j + 1));
+            }
+            lua_setfield(l, -2, "locations");
+            lua_rawseti(l, -2, static_cast<int>(i + 1));
+        }
+        lua_setfield(l, -2, "worn");
+    }
 }
 
 void pushWeapon(lua_State* l, const CombatWeapon& weapon)
 {
     lua_newtable(l);
     setString(l, "group", weapon.group);
+    setString(l, "kind", weapon.kind);
     setString(l, "damage_type", weapon.damageType);
     setNumber(l, "min_damage", weapon.minDamage);
     setNumber(l, "max_damage", weapon.maxDamage);
@@ -131,6 +166,7 @@ void pushAttack(lua_State* l, const CombatAttack& attack)
     }
     lua_pushboolean(l, attack.special ? 1 : 0);
     lua_setfield(l, -2, "special");
+    setString(l, "command", attack.command);
     setNumber(l, "accuracy_bonus", attack.accuracyBonus);
 
     lua_newtable(l);
@@ -264,6 +300,51 @@ CombatOutcome CombatRules::attack(const CombatAttack& attack)
     }
     lua_pop(mState, 1);
 
+    lua_getfield(mState, -1, "location");
+    if (lua_isstring(mState, -1))
+    {
+        outcome.location = lua_tostring(mState, -1);
+    }
+    lua_pop(mState, 1);
+
+    lua_getfield(mState, -1, "armor");
+    if (lua_isstring(mState, -1))
+    {
+        outcome.armor = lua_tostring(mState, -1);
+    }
+    lua_pop(mState, 1);
+
+    lua_getfield(mState, -1, "special");
+    if (lua_isstring(mState, -1))
+    {
+        outcome.special = lua_tostring(mState, -1);
+    }
+    lua_pop(mState, 1);
+
+    lua_getfield(mState, -1, "dot");
+    if (lua_istable(mState, -1))
+    {
+        lua_getfield(mState, -1, "kind");
+        outcome.dotKind = lua_isstring(mState, -1) ? lua_tostring(mState, -1) : "";
+        lua_pop(mState, 1);
+        lua_getfield(mState, -1, "pool");
+        outcome.dotPool = lua_isstring(mState, -1) ? lua_tostring(mState, -1) : "health";
+        lua_pop(mState, 1);
+        lua_getfield(mState, -1, "per_tick");
+        outcome.dotPerTick = static_cast<int>(lua_tonumber(mState, -1));
+        lua_pop(mState, 1);
+        lua_getfield(mState, -1, "interval");
+        outcome.dotInterval = static_cast<float>(lua_tonumber(mState, -1));
+        lua_pop(mState, 1);
+        lua_getfield(mState, -1, "duration");
+        outcome.dotDuration = static_cast<float>(lua_tonumber(mState, -1));
+        lua_pop(mState, 1);
+        lua_getfield(mState, -1, "wound");
+        outcome.dotWound = lua_toboolean(mState, -1) != 0;
+        lua_pop(mState, 1);
+    }
+    lua_pop(mState, 1);
+
     lua_getfield(mState, -1, "delay");
     if (lua_isnumber(mState, -1))
     {
@@ -322,6 +403,23 @@ bool CombatRules::costs(const CombatAttack& attack, int& health, int& action, in
     health = action = mind = 0;
     pushAttack(mState, attack);
     if (!_call("costs", 1, 3))
+    {
+        return false;
+    }
+    health = static_cast<int>(lua_tonumber(mState, -3));
+    action = static_cast<int>(lua_tonumber(mState, -2));
+    mind = static_cast<int>(lua_tonumber(mState, -1));
+    lua_pop(mState, 3);
+    return true;
+}
+
+bool CombatRules::armorEncumbrance(const std::string& kind, const std::string& location,
+                                   int& health, int& action, int& mind)
+{
+    health = action = mind = 0;
+    lua_pushstring(mState, kind.c_str());
+    lua_pushstring(mState, location.c_str());
+    if (!_call("armorEncumbrance", 2, 3))
     {
         return false;
     }
@@ -411,6 +509,57 @@ bool CombatRules::selfBuff(const std::string& name, const CombatAttack& attack, 
     }
     lua_pop(mState, 3);
     return ok;
+}
+
+std::string CombatRules::refusal(const CombatAttack& attack)
+{
+    pushAttack(mState, attack);
+    if (!_call("refusal", 1, 1))
+    {
+        return "";
+    }
+    std::string reason = lua_isstring(mState, -1) ? lua_tostring(mState, -1) : "";
+    lua_pop(mState, 1);
+    return reason;
+}
+
+bool CombatRules::constant(const char* name, float& value)
+{
+    if (!mRules)
+    {
+        return false;
+    }
+    lua_rawgeti(mState, LUA_REGISTRYINDEX, mRules);
+    lua_getfield(mState, -1, name);
+    bool ok = lua_isnumber(mState, -1) != 0;
+    if (ok)
+    {
+        value = static_cast<float>(lua_tonumber(mState, -1));
+    }
+    lua_pop(mState, 2);
+    return ok;
+}
+
+bool CombatRules::dizzyFall(const CombatSide& side, float& chance)
+{
+    chance = 0;
+    pushSide(mState, side);
+    lua_getglobal(mState, "math");
+    lua_getfield(mState, -1, "random");
+    lua_remove(mState, -2);
+    if (lua_pcall(mState, 0, 1, 0) != 0)
+    {
+        lua_pop(mState, 2);
+        return false;
+    }
+    if (!_call("dizzyFall", 2, 2))
+    {
+        return false;
+    }
+    bool falls = lua_toboolean(mState, -2) != 0;
+    chance = static_cast<float>(lua_tonumber(mState, -1));
+    lua_pop(mState, 2);
+    return falls;
 }
 
 bool CombatRules::harvest(int quantity, int skill, int& amount, int& xp)

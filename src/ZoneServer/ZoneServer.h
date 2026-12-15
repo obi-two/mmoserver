@@ -86,6 +86,14 @@ public:
         return mZoneName;
     }
 
+    // True once the link to the ConnectionServer has gone. The zone has no
+    // way back to its players then: it saves them and stops, to be
+    // restarted (systemd does that; by hand: server.sh restart).
+    bool    connectionLost() const {
+        return mConnectionLost;
+    }
+    void    saveAllPlayers();
+
 private:
     // Disable compiler generated methods.
     ZoneServer();
@@ -97,6 +105,7 @@ private:
 
     std::string                   mZoneName;
     uint32						  mLastHeartbeat;
+    bool                          mConnectionLost = false;
 
     std::shared_ptr<anh::event_dispatcher::IEventDispatcher> event_dispatcher_;
     NetworkManager*               mNetworkManager;

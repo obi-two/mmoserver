@@ -82,9 +82,8 @@ where it does not:
 Weapons carry their ranges in metres as internal attributes
 (`combat_range_mid`, `combat_range_max`; migration 007, from
 `mmoserverdb/reference/prima_ed/weapons.csv`); weapons without them use
-their group's typical ranges. Players' worn armour is not read yet (no
-armour on the defender's side); creatures' `armor_rating` and
-`cat_armor_effectiveness.*` are.
+their group's typical ranges. Creatures' armour is their `armor_rating`
+and `cat_armor_effectiveness.*`; players' is the armour they wear (below).
 
 ## Why a womp rat took 7 minutes
 
@@ -358,6 +357,175 @@ takes the reach, but its own base is -15 unarmed against -5 with the
 pistol; where the 10 comes from (weapon type, the target's defence
 against melee) is not known.
 
+## States, Aim and Take Cover
+
+The guide's states (p. 84) in words, and what the rules make of them
+(`rules.DEFENDER_STATE_MODS`, `rules.ATTACKER_STATE_MODS`; the sizes are
+reconstructed):
+
+| State | Guide | Rules |
+|---|---|---|
+| Stunned | defence down | attackers +10 to hit |
+| Blinded | offence and defence down | the blinded attacker -20, attackers against them +10 |
+| Intimidated | easier to hit | attackers +10 |
+| Dizzy | may fall when changing posture | standing up or kneeling, a dizzy player or creature falls (knocked down) with 50% less their `dizzy_defense` (`rules.dizzyFall`); a creature gets up again after `POSTURE_EFFECT_DURATION`. Logged as `Dizzy ...` |
+| Aiming | bonus to hit on the next attack | Aim (Marksman): `AIM_BONUS` 10 + the `aim` mod (support boxes +10, +10, +5, +5) + the weapon's `pistol_aim`, `carbine_aim` or `rifle_aim`, on the next attack only, within 10 s; ranged weapons only |
+| Taking cover | defence up | Take Cover (Marksman, 125 action): kneels; while not standing, ranged attackers lose `TAKE_COVER_DEFENSE` 10 + the `take_cover` mod (Rifleman's speed boxes +20 each, Bothans +10), for 30 s |
+
+Prone: "no attacking at point blank range" (p. 73): a prone attacker with
+a ranged weapon cannot attack within `rules.POINT_BLANK_RANGE` (5 m between
+the bodies, reconstructed); the player is told (`rules.refusal`).
+
+Aim and Take Cover are self buffs like Berserk: one at a time, logged as
+`Self buff ...`, the client's Aiming and Cover states set while they last.
+
+## Creatures' special attacks, poison and disease
+
+The creature tables give each creature up to two special attacks (both
+guides; the spawned creatures carry them as `spec_atk_1` and `spec_atk_2`,
+which examine shows). A creature now uses one on a quarter of its attacks
+(`rules.CREATURE_SPECIAL_CHANCE`), picked at random between its two; on a
+hit:
+
+- Stun, Dizzy, Blind, Intimidation, Knockdown and Posture Down land their
+  state with 50% (`rules.CREATURE_EFFECT_CHANCE`) less the defender's
+  defence mod, for the effects' usual 30 s (5 s for the posture changes),
+  as a player's special does.
+- Mild, Medium and Strong Poison poison the defender: 10, 25 or 50 health
+  every 5 s for 60 s (Poisoned state).
+- Mild Disease (and Medium and Strong, which no table uses) infects them: a
+  wound of 10 (25, 50) to a random pool every 10 s for 120 s (Diseased
+  state); the wounds stay until healed, as other wounds.
+
+Poison and disease tick like bleeding (`CombatManager::_tickBleeding`): a
+new dose to the same pool keeps the stronger and the longer; they end at
+incapacitation or death. Neither guide describes them beyond their names:
+every number is reconstructed (`rules.CREATURE_SPECIALS`, `rules.DOTS`).
+Logged as `Creature <id> uses <special> on <id>`, `Poison ...`,
+`Disease ...`.
+
+The doctor cures them: `/curepoison` and `/curedisease` (Doctor boxes
+`science_doctor_wound_speed_02` and `_04`) use up one use of a poison or disease cure pack
+(`medic_cure_poison_a/b/c`, `medic_cure_disease_a/b/c`) and the command's
+mind cost, and end the condition on the target (or yourself with no
+target). `/healstate <blinded|dizzy|intimidated|stunned>` (Novice Doctor)
+does the same for a state with its pack (`medic_blinded_a` and so on).
+Reconstructed: a cure always works; the packs' Cure Effectiveness against
+a strong dose is not modelled. Not yet: the area cure packs, players'
+poison and disease (Combat Medic's packs), and resistance to them.
+
+## Players' worn armour and encumbrance
+
+**Where a hit lands.** A hit on a player lands on one body part, picked
+at random among the parts of the pool it hits (`rules.HIT_LOCATIONS`):
+health on the chest, biceps, bracers or hands, action on the legs or
+feet, mind on the head. Only the armour worn on that part protects; the
+best piece there counts. Players' descriptions from the time put hits to
+the head on mind, the chest on health and the legs on action; neither
+guide says how hits are placed, so the parts of each pool and their equal
+odds are reconstructed. Logged, for players' and creatures' attacks
+alike, as `Combat hit <id> <part> for <damage> <pool>, armour there:
+<kind or none>`. A creature or NPC holding a weapon does its weapon's
+damage type (a trooper's rifle: energy), else kinetic.
+
+**A piece's protection** (`rules.pieceEffectiveness`): its kind is the
+folder of its client template (`object/tangible/wearables/armor/<kind>/`;
+`src/ZoneServer/WornArmor.cpp`). Each kind in the guide's armour table
+(*An Empire Divided* p. 394, `rules.ARMOR_KINDS`) has a generic
+effectiveness, special protections (a higher number for some damage
+types) and vulnerabilities (0, no protection: every kind against stun).
+Crafted armour carries its own `armor_effectiveness` (the armour
+schematics, 1-40 for composite), which replaces the generic value, and
+may carry `armor_special_effectiveness`, which replaces the special
+protections; vulnerabilities stay. Kinds the table lacks (bounty hunter,
+RIS, Ithorian, Kashyyykian...) get `rules.DEFAULT_ARMOR_KIND`, 15 against
+all but stun (reconstructed). A piece without an `armor_rating` of its own
+is light (`rules.WORN_ARMOR_RATING`, p. 388: player-crafted armour is 1),
+so an unrated weapon does half damage against it. The body part a piece
+covers comes from its name (helmet, chest_plate, bicep_l, bracer_r,
+gloves, leggings, boots...), else from its equip slots; belts and
+bandoliers protect nothing. Armour nobody crafted shows the same in the
+examine window (migration 123): rating Light, the kind's Effectiveness,
+Special Protection and Vulnerability rows, and its real condition.
+
+**Encumbrance** (`Ham::setArmorEncumbrance`): the sum of the worn pieces'
+health, action and mind encumbrance (`armor_*_encumbrance`, set by the
+armour schematics: composite chest 150-250 health, 39-66 action, 15-25
+mind; armour nobody crafted takes estimates from `rules.armorEncumbrance`:
+a full suit of its kind, `ARMOR_SUIT_ENCUMBRANCE` x `ARMOR_WEIGHT`, split by
+where each piece is worn, `ARMOR_ENCUMBRANCE_SHARE`; a full composite suit
+is 650 health, 175 action, 65 mind) lowers the pool's two secondary attributes: health strength and
+constitution, action quickness and stamina, mind focus and willpower,
+never below 1. Constitution, stamina and willpower set the regeneration,
+so heavy armour slows it. The client gets the three values in the
+creature's encumbrance list (CREO 4, index 2) and the secondary
+attributes' new current values. Worked out on login, travel and every
+equip or unequip; logged as `Armour encumbrance <id>: health ...`. The
+client caps a current value at its maximum less the encumbrance it knows,
+so the encumbrance goes out before the new current values; and the current
+values are set again every time (a value saved under heavier armour comes
+back up on login). The client's Modifiers column shows the encumbrance too
+(it is worked out by the client; the server sends no modifiers list). A piece
+whose encumbrance would take all of a secondary attribute (the total at or
+above its maximum less its wounds) does not go on: "That armor is too heavy
+for you: it would take all of your strength." A buff to it makes room
+(`armorTooHeavy`, checked on the transfer). The
+pools it lowers follow a player's guide from the time; to check in the
+client: whether the attributes window subtracts the encumbrance list
+itself, which would count it twice.
+
+Not yet: armour condition (a hit should wear the piece it lands on),
+armour on NPCs that wear it (their table values stand in), and figures
+for the kinds the table lacks.
+
+## Squad Leader
+
+Each command reaches the user's group members within `rules.SQUAD_RANGE`
+(64 m, reconstructed), the user included. It costs the command's health,
+action and mind (25, 50 and 100, `command_table`). The user must be in a
+group; being its leader isn't checked yet, because the zone only learns
+who leads through an asynchronous request to the chat server.
+
+| Command | Box | Effect |
+|---|---|---|
+| `/sysgroup <text>` | Novice | A system message to every group member on the zone |
+| `/steadyaim` | Offense I | Each member gets the aim bonus (`AIM_BONUS` plus the leader's `steadyaim` mod, +10 at Offense II) for their next attack or `AIM_DURATION` |
+| `/volleyfire` | Offense III | Each member fires once at the leader's target, the leader's `volley` mod (+10 at Offense IV) added to their to-hit |
+| `/formup` | Defense I | Clears dizzy and stun |
+| `/retreat` | Support III | Each member bursts into a run |
+| passive | Defense, Support, master | The best `group_melee_defense` and `group_ranged_defense` in range add to each member's melee and ranged defence |
+
+The sources are players' accounts from the time, which give no numbers.
+`/rally` and `/boostmorale` answer "not in yet": the accounts disagree
+about what they did. Not used yet: `group_burst_run` and
+`group_slope_move`.
+
+## Commando
+
+- **Weapon mods.** A weapon's own skill mods count as well as its group's:
+  `rules.WEAPON_MODS` maps the template's name (`weapon.kind`, e.g.
+  `rifle_flame_thrower`) to `heavy_flame_thrower`, which gets `_accuracy` and
+  `_speed`. The same goes for the acid rifle, rocket launcher and particle,
+  acid and lightning beams. Grenades are the `thrown` group (1024), which uses
+  `thrown_accuracy` and `thrown_speed`.
+- **Flame specials.** The flame thrower is now in the flamethrower group (128,
+  migration 126). Before, it sat in the rifle group, so flameSingle and
+  flameCone could never be used.
+- **Acid specials.** fireAcidSingle and fireAcidCone need the acid rifle
+  (`rules.SPECIAL_WEAPONS`). With any other weapon the player is told "You
+  need a different weapon for that attack."
+- **Ranged Damage Mitigation 1-3.** These are abilities. The highest one the
+  player has takes `rules.RANGED_MITIGATION` (10/20/30 %, estimates) off
+  damage from ranged weapons, after armour.
+- **Grenades.** An equipped grenade is thrown with the attack. Its blast also
+  hits everyone within `THROWN_BLAST_RADIUS` (5 m, an estimate) of the target.
+  A grenade is then used up, unless it counts its uses
+  (`counter_uses_remaining`), and the hands go back to unarmed. Logged as
+  `Grenade <id> by ...`.
+
+Not yet: weapon certifications (no weapon checks `cert_*` yet, for any
+profession), and the /throwgrenade command.
+
 ## Combat level and difficulty
 
 A player's combat level (pre-CU) comes from the "private combat
@@ -378,16 +546,15 @@ Jedi's limit of 40.
 ## What is not
 
 - **To-hit:** no block, dodge or counterattack (the skill mods exist),
-  certification penalty, moving penalty, states (aiming, blinded...),
-  the "no point blank attacks while prone" rule; creature to-hits are not
-  in the database yet.
-- **Damage modifiers:** no skill or stat bonuses, players' worn armour,
-  vulnerabilities. Bleeding only from wounds, not from
+  certification penalty, moving penalty, the states of professions not
+  done yet (aggressive, alert, evading, rallied, tumbling); creature
+  to-hits are not in the database yet.
+- **Damage modifiers:** no skill or stat bonuses, creature
+  vulnerabilities, armour condition. Bleeding only from wounds, not from
   weapons that bleed on any hit (p. 85); no bleed resistance.
-- **States:** knockdown/dizzy interplay (a dizzy creature falling when it
-  changes posture), knockdowns and posture changes have no duration.
-- **Creatures:** no special moves (the tables name them: stun, blind,
-  dizzy, intimidation, posture down, poison, disease, ranged spit), no
+- **States:** a player knocked down gets up when they choose (no timer);
+  immobilized has no command yet.
+- **Creatures:** no ranged spit, no
   stalking (stalkers should follow and attack later, p. 73), no herding,
   no fleeing, no healing; creature regeneration is a made-up rule;
   aggression ignores the player's level. Only the spawned Tatooine
@@ -541,14 +708,14 @@ and the point blank modifier of most pistols (0 for -5 to -20).
 
 | Rule | Code today |
 |---|---|
-| Accuracy roll from range mods, posture, certification, states | range mods, skill mods, postures (rules.lua); not certification or states |
+| Accuracy roll from range mods, posture, certification, states | range mods, skill mods, postures, states (stunned, blinded, intimidated, aiming, taking cover) (rules.lua); not certification |
 | Attack time from the weapon's attack speed | the weapon's speed and speed mods (rules.lua) |
-| Armour rating and effectiveness | creatures' (rules.lua); not players' worn armour |
+| Armour rating and effectiveness | creatures' and players' worn armour, by hit location (rules.lua) |
 | Specials: time, damage, cost and to-hit from the weapon | 4 combat specials in `command_table`; costs fixed, not from the weapon |
 | Effects rolled per effect, with durations | always applied, no duration |
 | Bleeding, wounds, battle fatigue | wounds and bleeding from the combat rules; medics and entertainers heal them |
 | Three incaps in 10 minutes means death | `IncapResetTime` is configurable; to check against the 10 minutes |
-| Prone: no attacking at point blank | no |
+| Prone: no attacking at point blank | ranged, within 5 m (rules.refusal) |
 | Con colour by weapon skill | client side; the server sends levels |
 
 ## Order of work

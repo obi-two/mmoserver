@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 class CreatureObject;
 class Database;
+class Medicine;
 class Message;
 class MessageDispatch;
 class ObjectControllerCommandMap;
@@ -68,6 +69,18 @@ public:
     bool HealDamage(PlayerObject* Medic, PlayerObject* Target, uint64 StimPackObjectID, ObjectControllerCmdProperties* cmdProperties, std::string healType);
     bool HealDamageRanged(PlayerObject* Medic, PlayerObject* Target, uint64 StimPackObjectID, ObjectControllerCmdProperties* cmdProperties);
     bool HealWound(PlayerObject* Medic, PlayerObject* Target, uint64 WoundPackobjectID, ObjectControllerCmdProperties* cmdProperties, std::string healType);
+    // Doctor: Cure Poison / Cure Disease with a cure pack of that kind
+    // ("poison" or "disease"), and Heal State with a state pack ("blinded",
+    // "dizzy", "intimidated", "stunned").
+    bool CureDot(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties, const std::string& kind);
+    bool HealState(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties, const std::string& state);
+    // Doctor: Heal Enhance <health|strength|constitution|action|quickness|
+    // stamina> with an enhancement pack of that attribute; Extinguish Fire
+    // with a fire blanket.
+    bool HealEnhance(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties, const std::string& attribute);
+    bool ExtinguishFire(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties);
+    // The first medicine of one of these item types in the inventory.
+    Medicine* FindMedicine(PlayerObject* Medic, const std::vector<uint32>& itemTypes);
 
     void startInjuryTreatmentEvent(PlayerObject* Medic);
     void startQuickHealInjuryTreatmentEvent(PlayerObject* Medic);

@@ -72,6 +72,8 @@ void ObjectController::_handleTumbleToStanding(uint64 targetId,Message* message,
 
 void ObjectController::_handleTakeCover(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    // the combat rules decide (rules.selfBuff)
+    _selfBuff(cmdProperties);
 }
 
 //=============================================================================================================================
@@ -81,6 +83,8 @@ void ObjectController::_handleTakeCover(uint64 targetId,Message* message,ObjectC
 
 void ObjectController::_handleAim(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    // the combat rules decide (rules.selfBuff)
+    _selfBuff(cmdProperties);
 }
 
 //=============================================================================================================================

@@ -1,0 +1,13 @@
+[Unit]
+Description=MMOServer database backup
+After=mariadb.service mysql.service
+
+# Runs as root: it dumps with the database's root login (over its socket),
+# which can read every stored procedure. An ssh key or rclone config for the
+# off-site copy belongs to root too.
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/mmoserver/backup.env
+ExecStart=@REPO@/deploy/linux/backup-db.sh
+Nice=10
+IOSchedulingClass=idle
