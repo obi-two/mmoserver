@@ -37,9 +37,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 class NPCObject;
 
-// City droids wander (ambient life): R2 to R5 astromechs, power, repair, bug
-// and mouse droids that are filler NPCs (persistent_npcs, family 2) stroll
-// about near where they stand, a short walk at a time with a pause between,
+// City life wanders (ambient life): R2 to R5 astromechs, power, repair, bug
+// and mouse droids, and commoners (dressed_commoner_*), that are filler NPCs
+// (persistent_npcs, family 2), stroll about near where they stand, a short
+// walk at a time with a pause between (commoners more slowly, pausing
+// longer; anyone sitting stays put),
 // round the walls in the way (BuildingCollision::nextStep); one indoors
 // over its room's floor, round the room's walls and fixtures, nearer its
 // post. Only while a player is near enough to see it.
@@ -60,12 +62,24 @@ public:
     // Every second (WorldManager's various updates).
     void process(uint64 now);
 
-    // Whether a model wanders (its object template).
-    static bool wanders(const std::string& model);
+    // How a kind of NPC wanders: how far from its post (outdoors, in a
+    // room), how fast, how long it pauses between walks.
+    struct Kind
+    {
+        float radius;
+        float radiusIndoors;
+        float speed;
+        uint64 pauseMin;
+        uint64 pauseSpread;
+    };
+
+    // How a model (its object template) wanders, or null if it doesn't.
+    static const Kind* kindOf(const std::string& model);
 
 private:
     struct Wanderer
     {
+        const Kind* kind;
         glm::vec3 home;
         glm::vec3 target;
         bool moving = false;

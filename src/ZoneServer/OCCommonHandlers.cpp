@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "NPCObject.h"
 #include "CombatManager.h"
 #include "ObjectController.h"
+#include "WornArmor.h"
 #include "ObjectControllerCommandMap.h"
 #include "ObjectControllerOpcodes.h"
 #include "ObjectFactory.h"
@@ -818,6 +819,20 @@ void ObjectController::_handleTransferItemMisc(uint64 targetId,Message* message,
 
 	}
 	
+	// Armour too heavy for the wearer: its encumbrance would take a whole
+	// secondary attribute (a buff to it makes room).
+	if(newContainer == playerObject)
+	{
+		std::string stat;
+		if(armorTooHeavy(playerObject, itemObject, stat))
+		{
+			gMessageLib->SendSystemMessage(std::wstring(L"That armor is too heavy for you: it would take all of your ")
+				+ std::wstring(stat.begin(), stat.end()) + L".", playerObject);
+			LOG(INFO) << "Transfer of " << targetId << " refused: armour too heavy for " << playerObject->getId() << " (" << stat << ")";
+			return;
+		}
+	}
+
 	// Remove the object from whatever contains it.
 	if(!removeFromContainer(targetContainerId, targetId))
 	{

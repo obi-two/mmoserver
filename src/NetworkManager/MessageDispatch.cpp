@@ -105,7 +105,10 @@ NetworkClient* MessageDispatch::handleSessionConnect(Session* session, Service* 
 //======================================================================================================================
 void MessageDispatch::handleSessionDisconnect(NetworkClient* client)
 {
-
+    if (mSessionLostHandler)
+    {
+        mSessionLostHandler();
+    }
 }
 
 //======================================================================================================================

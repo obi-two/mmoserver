@@ -34,6 +34,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "DatabaseManager/DatabaseCallback.h"
 #include "Utils/typedefs.h"
 #include "Utils/bstring.h"
+#include "LoginServer/LoginThrottle.h"
 
 #include <boost/pool/pool.hpp>
 
@@ -82,6 +83,8 @@ public:
     // Whether an unknown username creates an account at login (the
     // AutoCreateAccounts setting; off by default).
     void                    setAutoCreateAccounts(bool create) { mAutoCreateAccounts = create; }
+    // Limits on login attempts (LoginAttemptsPerAddress and the like).
+    void                    setThrottleLimits(const LoginThrottle::Limits& limits) { mThrottle.setLimits(limits); }
 
     // From NetworkCallback inheritance
     virtual NetworkClient*	handleSessionConnect(Session* session, Service* service);
@@ -94,6 +97,12 @@ public:
 private:
 
     bool                    mAutoCreateAccounts = false;
+    LoginThrottle           mThrottle;
+    uint64                  mLastThrottlePrune = 0;
+
+    // Whether a login may go on to the database and the password check;
+    // if not, tells the client and disconnects it.
+    bool                    _admitLogin(LoginClient* client, const std::string& username);
 
     void                    _processDeleteCharacter(Message* message,LoginClient* client);
     void                    _sendDeleteCharacterReply(uint32 result,LoginClient* client);

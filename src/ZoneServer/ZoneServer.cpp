@@ -221,6 +221,13 @@ ZoneServer::ZoneServer(int argc, char* argv[])
 
     // Place all startup code here.
     mMessageDispatch = new MessageDispatch(mRouterService);
+    mMessageDispatch->setSessionLostHandler([this]() {
+        if (!mConnectionLost)
+        {
+            LOG(ERR) << "Lost the link to the ConnectionServer: no player here can be reached any more";
+        }
+        mConnectionLost = true;
+    });
 
     WorldConfig::Init(zoneId,mDatabase,BString(mZoneName.c_str()));
     ObjectControllerCommandMap::Init(mDatabase);
@@ -392,6 +399,25 @@ void ZoneServer::Process(void)
 
 //======================================================================================================================
 
+void ZoneServer::saveAllPlayers()
+{
+    std::vector<uint32> accounts;
+    for (const auto& entry : *gWorldManager->getPlayerAccMap())
+    {
+        accounts.push_back(entry.first);
+    }
+    for (uint32 account : accounts)
+    {
+        if (gWorldManager->getPlayerByAccId(account))
+        {
+            gWorldManager->savePlayerSync(account, false);
+        }
+    }
+    LOG(WARNING) << "Saved " << accounts.size() << " players";
+}
+
+//======================================================================================================================
+
 void ZoneServer::_updateDBServerList(uint32 status)
 {
     // Update the DB with our status.  This must be synchronous as the connection server relies on this data.
@@ -451,10 +477,23 @@ int main(int argc, char* argv[])
     // Start things up
     gZoneServer = new ZoneServer(argc, argv);
 
+    int exitCode = 0;
+
     // Main loop
     while(1)
     {
-        if(AdminManager::Instance()->shutdownZone())
+        if (gZoneServer->connectionLost())
+        {
+            // Without the ConnectionServer the players here are cut off, yet
+            // the zone would keep them in the world (and in combat) for
+            // good, and the galaxy stays "Loading..." until the zone
+            // registers again. Save them and stop, so it can be restarted.
+            LOG(ERR) << "Saving the players and shutting down; restart this zone (systemd does it by itself)";
+            gZoneServer->saveAllPlayers();
+            exitCode = 1;
+            break;
+        }
+        else if(AdminManager::Instance()->shutdownZone())
         {
             break;
         }
@@ -491,7 +530,7 @@ int main(int argc, char* argv[])
     //	return 0;
     //}
 
-    return 0;
+    return exitCode;
 }
 
 //======================================================================================================================

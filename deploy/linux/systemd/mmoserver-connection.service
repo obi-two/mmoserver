@@ -1,0 +1,28 @@
+# The ConnectionServer: the other servers register with it, so they are
+# bound to it (BindsTo in mmoserver@.service) and start after it.
+[Unit]
+Description=MMOServer ConnectionServer
+After=network-online.target mariadb.service mysql.service
+Wants=network-online.target
+PartOf=mmoserver.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+Environment=MMOSERVER_BIN=@BIN_DIR@
+WorkingDirectory=@BIN_DIR@
+ExecStart=@REPO@/deploy/linux/run-server.sh connection
+# Give it a moment to listen before the others connect.
+ExecStartPost=/bin/sleep 3
+StandardInput=null
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+# Core dumps go to systemd-coredump (coredumpctl list).
+LimitCORE=infinity
+LimitNOFILE=65536
+
+[Install]
+WantedBy=mmoserver.target

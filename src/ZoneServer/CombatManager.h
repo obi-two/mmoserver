@@ -74,10 +74,20 @@ public:
     // Intimidate, Warcry and Taunt (rules.MOVES): their HAM cost, then a roll
     // against each target. False if the move could not be used.
     bool					handleBrawlerMove(PlayerObject* attacker, uint64 targetId, ObjectControllerCmdProperties* cmdProperties);
-    // Berserk and Center of Being: the rules decide (rules.selfBuff).
+    // Berserk, Center of Being, Aim and Take Cover: the rules decide
+    // (rules.selfBuff).
     bool					handleSelfBuff(PlayerObject* player, ObjectControllerCmdProperties* cmdProperties);
     // Ends the creature's self buffs at once, without messages (cloning).
     void					clearSelfBuffs(CreatureObject* creature);
+    // A dizzy creature changing posture may fall (rules.dizzyFall): true if
+    // it fell (knocked down, and told); false if it may change posture.
+    bool					checkDizzyFall(CreatureObject* creature);
+
+    // Squad Leader: the leader's group members within rules.SQUAD_RANGE
+    // (the leader first; just the leader without a group).
+    std::vector<PlayerObject*>	squad(PlayerObject* leader);
+    // Steady Aim: the aim bonus for the creature's next attack.
+    void					grantAim(CreatureObject* creature, float strength);
 
     // The combat rules script, shared with NpcManager.
     CombatRules&			rules() { return mRules; }
@@ -90,6 +100,16 @@ public:
     // the target window's accuracy display.
     void					sendWeaponRanges(PlayerObject* player);
 
+    // Logs where a hit on a player landed and the armour there.
+    void					logHit(CreatureObject* defender, const CombatOutcome& outcome);
+    // The states a hit's effects put the defender in (stun, knockdown...).
+    void					applyEffects(CreatureObject* defender, const CombatOutcome& outcome) { _applyEffects(defender, outcome); }
+    // The poison or disease a creature's special leaves (rules.dot).
+    void					applyDot(CreatureObject* defender, const CombatOutcome& outcome);
+    // Whether the creature is poisoned or diseased; cure ends it (false if
+    // it was not).
+    bool					hasDot(CreatureObject* creature, const std::string& kind) const;
+    bool					cureDot(CreatureObject* creature, const std::string& kind);
     // Applies a hit's damage to the pool the rules chose.
     void					applyDamage(CreatureObject* defender, const std::string& pool, int32 damage);
     // The wound and battle fatigue a hit leaves (rules.wound, FATIGUE_PER_HIT).
@@ -115,6 +135,10 @@ private:
     uint8					_executeAttack(CreatureObject* attacker,CreatureObject* defender,ObjectControllerCmdProperties *cmdProperties,Weapon* weapon, uint64* delayMs, bool secondary = false);
     // An area or cone special also hits every other target it reaches.
     void					_attackArea(CreatureObject* attacker, CreatureObject* defender, ObjectControllerCmdProperties* cmdProperties, Weapon* weapon);
+    // A thrown grenade: its blast hits the others around the target, then
+    // the grenade is gone (one use, unless it counts its uses).
+    void					_grenadeBlast(CreatureObject* attacker, CreatureObject* defender, ObjectControllerCmdProperties* cmdProperties, Weapon* weapon);
+    void					_spendThrown(CreatureObject* attacker, Weapon* weapon);
     // The posture a special leaves the attacker in (Dive Shot: prone...).
     void					_setAttackerEndPosture(CreatureObject* attacker, ObjectControllerCmdProperties* cmdProperties);
     // Whether the attacker may fight this creature: alive, and an attackable
@@ -146,10 +170,16 @@ private:
         uint64		expires;	// ms, Clock local time
     };
     std::vector<TimedBuff>	mBuffs;
+    // Ends one self buff: its state, and a message to a player if told.
+    void					_endSelfBuff(CreatureObject* creature, const std::string& name, bool tell);
     // Bleeding: one per creature and pool.
+    // Damage over time: bleeding, poison, disease (one per creature, kind
+    // and pool).
     struct Bleed
     {
         uint64		creatureId;
+        std::string	kind;		// "bleed", "poison", "disease"
+        bool		wound;		// wounds the pool rather than damaging it
         uint8		bar;		// HamBar_Health, _Action, _Mind
         int32		perTick;
         uint64		interval;	// ms
@@ -160,9 +190,12 @@ private:
     // Each player's battle fatigue not yet whole (the rules give fractions).
     std::map<uint64, float>	mFatigueCarry;
     void					_startBleeding(CreatureObject* creature, uint8 bar, int32 perTick, float interval, float duration);
+    void					_startDot(CreatureObject* creature, const std::string& kind, bool wound, uint8 bar,
+                                      int32 perTick, float interval, float duration);
     void					_tickBleeding(uint64 now);
-    // Removes the Bleeding state and tells a player, once no pool bleeds.
-    void					_bleedingEnded(uint64 creatureId);
+    // Removes the kind's state (Bleeding, Poisoned, Diseased) and tells a
+    // player, once nothing of that kind is left.
+    void					_dotEnded(uint64 creatureId, const std::string& kind);
     // Charges a command's flat HAM costs; false (nothing charged) if the
     // creature cannot pay them.
     bool					_payFlatCosts(CreatureObject* creature, ObjectControllerCmdProperties* cmdProperties);

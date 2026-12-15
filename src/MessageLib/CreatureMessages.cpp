@@ -312,13 +312,13 @@ bool MessageLib::sendBaselinesCREO_4(PlayerObject* player)
     mMessageFactory->addFloat(1.0f); // acceleration base
     mMessageFactory->addFloat(1.0f); // acceleration mod
 
-    // ham encumbrance
+    // ham encumbrance: worn armour's, for health, action and mind
     mMessageFactory->addUint32(3);
-    mMessageFactory->addUint32(3);
+    mMessageFactory->addUint32(playerHam->getEncumbranceUpdateCounter());
 
-    mMessageFactory->addUint32(playerHam->mHealth.getEncumbrance());
-    mMessageFactory->addUint32(playerHam->mAction.getEncumbrance());
-    mMessageFactory->addUint32(playerHam->mMind.getEncumbrance());
+    mMessageFactory->addUint32(playerHam->getArmorEncumbrance(0));
+    mMessageFactory->addUint32(playerHam->getArmorEncumbrance(1));
+    mMessageFactory->addUint32(playerHam->getArmorEncumbrance(2));
 
     // skillmods
     mMessageFactory->addUint32(playerSkillMods->size());
@@ -2048,4 +2048,43 @@ void MessageLib::sendStationaryFlagUpdate(PlayerObject* playerObject)
         mMessageFactory->addUint8(0);
 
     playerObject->getClient()->SendChannelA(mMessageFactory->EndMessage(),playerObject->getAccountId(),CR_Client,5);
+}
+
+//======================================================================================================================
+//
+// Creature Deltas Type 4
+// update: the encumbrance list (worn armour), all three values
+//
+
+bool MessageLib::sendEncumbranceDeltasCreo4(PlayerObject* playerObject)
+{
+    if(!playerObject || !playerObject->isConnected())
+        return(false);
+
+    Ham* ham = playerObject->getHam();
+
+    mMessageFactory->StartMessage();
+    mMessageFactory->addUint32(opDeltasMessage);
+    mMessageFactory->addUint64(playerObject->getId());
+    mMessageFactory->addUint32(opCREO);
+    mMessageFactory->addUint8(4);
+
+    // 2 (count) + 2 (index) + 4 (updates) + 4 (counter) + 3 x (1 + 2 + 4)
+    mMessageFactory->addUint32(33);
+    mMessageFactory->addUint16(1);
+    mMessageFactory->addUint16(2);  // the encumbrance list
+
+    mMessageFactory->addUint32(3);
+    mMessageFactory->addUint32(ham->advanceEncumbranceUpdateCounter(3));
+
+    for(uint16 pool = 0; pool < 3; ++pool)
+    {
+        mMessageFactory->addUint8(2);   // change
+        mMessageFactory->addUint16(pool);
+        mMessageFactory->addInt32(ham->getArmorEncumbrance(static_cast<uint8>(pool)));
+    }
+
+    (playerObject->getClient())->SendChannelA(mMessageFactory->EndMessage(),playerObject->getAccountId(),CR_Client,5);
+
+    return(true);
 }

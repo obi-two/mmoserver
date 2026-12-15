@@ -53,6 +53,13 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "NetworkManager/Message.h"
 #include "MessageLib/MessageLib.h"
 #include "Utils/rand.h"
+#include "CombatManager.h"
+#include "StateManager.h"
+#include "Buff.h"
+#include "BuffIconsEnum.h"
+#include "SkillEnums.h"
+
+#include <cstdlib>
 
 #ifdef WIN32
 using std::regex;
@@ -465,16 +472,18 @@ bool MedicManager::HealDamage(PlayerObject* Medic, PlayerObject* Target, uint64 
 
     //uint BEClothes = NULL;
     //uint MedCityBonus = NULL;
-    uint maxhealhealth = healthpower * ((100 + healingskill) / 100);
-    uint maxhealaction = actionpower * ((100 + healingskill) / 100);
+    // Each point of healing_injury_treatment adds 1% (integer division here
+    // once made any mod under +100 do nothing; KNOWN_ISSUES #25).
+    uint maxhealhealth = healthpower * (100 + healingskill) / 100;
+    uint maxhealaction = actionpower * (100 + healingskill) / 100;
 
 
     //Adjust for Target BF
     maxhealhealth = MedicManager::CalculateBF(Medic, Target, maxhealhealth);
     maxhealaction = MedicManager::CalculateBF(Medic, Target, maxhealaction);
 
-    int StrengthHealth = std::min((int)maxhealhealth, TargetMaxHealth-TargetHealth);
-    int StrengthAction = std::min((int)maxhealaction, TargetMaxAction-TargetAction);
+    int StrengthHealth = std::max(0, std::min((int)maxhealhealth, TargetMaxHealth-TargetHealth));
+    int StrengthAction = std::max(0, std::min((int)maxhealaction, TargetMaxAction-TargetAction));
 
     //Cost.
     int cost = 140;
@@ -593,11 +602,11 @@ bool MedicManager::HealDamageRanged(PlayerObject* Medic, PlayerObject* Target, u
         return false;
     }
 
-    //Does Target Need Healing
+    //Does Target Need Healing (wounds lower what can be healed)
     int TargetHealth = Target->getHam()->mHealth.getCurrentHitPoints();
     int TargetAction = Target->getHam()->mAction.getCurrentHitPoints();
-    int TargetMaxHealth = Target->getHam()->mHealth.getMaxHitPoints();
-    int TargetMaxAction = Target->getHam()->mAction.getMaxHitPoints();
+    int TargetMaxHealth = Target->getHam()->mHealth.getMaxHitPoints() - Target->getHam()->mHealth.getWounds();
+    int TargetMaxAction = Target->getHam()->mAction.getMaxHitPoints() - Target->getHam()->mAction.getWounds();
 
     if(!(TargetHealth < TargetMaxHealth))
     {
@@ -613,24 +622,22 @@ bool MedicManager::HealDamageRanged(PlayerObject* Medic, PlayerObject* Target, u
     //TODO - BEClothing, and Med Center/city bonuses.
     int healthpower = Stim->getHealthHeal();
     int actionpower = Stim->getActionHeal();
+    // The city bonus was multiplied in as 0, so a ranged stim never healed
+    // anything; with the integer division, mods under +100 did nothing.
     uint BEClothes = 0;
-    uint MedCityBonus = 0;
-    uint maxhealhealth = healthpower * ((100 + healingskill + BEClothes) / 100) * MedCityBonus;
-    uint maxhealaction = actionpower * ((100 + healingskill + BEClothes) / 100) * MedCityBonus;
+    uint maxhealhealth = healthpower * (100 + healingskill + BEClothes) / 100;
+    uint maxhealaction = actionpower * (100 + healingskill + BEClothes) / 100;
 
 
     //Adjust for Target BF
     maxhealhealth = MedicManager::CalculateBF(Medic, Target, maxhealhealth);
     maxhealaction = MedicManager::CalculateBF(Medic, Target, maxhealaction);
 
-    int StrengthHealth = std::min((int)maxhealhealth, TargetMaxHealth-TargetHealth);
-    int StrengthAction = std::min((int)maxhealaction, TargetMaxAction-TargetAction);
+    int StrengthHealth = std::max(0, std::min((int)maxhealhealth, TargetMaxHealth-TargetHealth));
+    int StrengthAction = std::max(0, std::min((int)maxhealaction, TargetMaxAction-TargetAction));
 
-    Target->getHam()->updatePropertyValue(HamBar_Health, HamProperty_CurrentHitpoints, StrengthHealth);
-    Target->getHam()->updatePropertyValue(HamBar_Action, HamProperty_CurrentHitpoints, StrengthAction);
-    //Cost.
+    //Cost, checked before anything is healed.
     int cost = 50;
-
 
     int MedicMind = Medic->getHam()->mMind.getCurrentHitPoints();
 
@@ -640,6 +647,9 @@ bool MedicManager::HealDamageRanged(PlayerObject* Medic, PlayerObject* Target, u
     }
 
     Medic->getHam()->updatePropertyValue(HamBar_Mind, HamProperty_CurrentHitpoints, -cost);
+
+    Target->getHam()->updatePropertyValue(HamBar_Health, HamProperty_CurrentHitpoints, StrengthHealth);
+    Target->getHam()->updatePropertyValue(HamBar_Action, HamProperty_CurrentHitpoints, StrengthAction);
 
 
     if(Stim->ConsumeUse(Medic))
@@ -676,7 +686,7 @@ bool MedicManager::HealDamageRanged(PlayerObject* Medic, PlayerObject* Target, u
         {
             if(StrengthAction > 0)
             {
-                gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "healing_response_06", 0, Target->getId(), 0, StrengthAction), Medic);
+                gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "healing_response_06", 0, Target->getId(), 0, StrengthHealth), Medic);
                 gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "healing_response_04", 0, 0, 0, StrengthAction), Medic);
 
                 gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "healing_response_08", 0, 0, Medic->getId(), StrengthHealth), Target);
@@ -895,7 +905,9 @@ std::string MedicManager::handleMessage(Message* message, std::string regexPatte
     tmp.convert(BSTRType_ANSI);
     std::string input_string(tmp.getAnsi());
 
-    static const regex pattern(regexPattern);
+    // Not static: callers pass different patterns (tend wound, heal state),
+    // and a static kept the first one for every later call.
+    const regex pattern(regexPattern);
     smatch result;
 
     regex_search(input_string, result, pattern);
@@ -1037,5 +1049,294 @@ bool MedicManager::CheckMedicRange(PlayerObject* Medic, PlayerObject* Target, fl
         gMessageLib->SendSystemMessage(::common::OutOfBand("healing", "no_line_of_sight"), Medic);
         return false;
     }
+    return true;
+}
+
+//======================================================================================================================
+//
+// Doctor: cure packs and state packs
+//
+
+Medicine* MedicManager::FindMedicine(PlayerObject* Medic, const std::vector<uint32>& itemTypes)
+{
+    Inventory* inventory = dynamic_cast<Inventory*>(Medic->getEquipManager()->getEquippedObject(CreatureEquipSlot_Inventory));
+    if (!inventory)
+    {
+        return NULL;
+    }
+    for (uint64 id : *inventory->getObjects())
+    {
+        Medicine* medicine = dynamic_cast<Medicine*>(gWorldManager->getObjectById(id));
+        if (medicine && std::find(itemTypes.begin(), itemTypes.end(), medicine->getItemType()) != itemTypes.end())
+        {
+            return medicine;
+        }
+    }
+    return NULL;
+}
+
+namespace {
+
+// Pays the command's mind cost, uses up one use of the pack and plays the
+// healing animation. False (with a message) when the medic lacks the mind.
+bool spendTreatment(PlayerObject* Medic, PlayerObject* Target, Medicine* pack, ObjectControllerCmdProperties* cmdProperties)
+{
+    Ham* ham = Medic->getHam();
+    uint32 mind = cmdProperties ? cmdProperties->mMindCost : 0;
+    if (!ham->checkMainPools(0, 0, mind))
+    {
+        gMessageLib->SendSystemMessage(::common::OutOfBand("healing", "not_enough_mind"), Medic);
+        return false;
+    }
+    if (mind)
+    {
+        ham->updatePropertyValue(HamBar_Mind, HamProperty_CurrentHitpoints, -static_cast<int32>(mind));
+    }
+    gMessageLib->sendCreatureAnimation(Medic, BString(Target == Medic ? "heal_self" : "heal_other"));
+    if (pack->ConsumeUse(Medic))
+    {
+        TangibleObject* container = dynamic_cast<TangibleObject*>(gWorldManager->getObjectById(pack->getParentId()));
+        gContainerManager->deleteObject(pack, container);
+    }
+    return true;
+}
+
+}
+
+bool MedicManager::CureDot(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties, const std::string& kind)
+{
+    if (!gCombatManager)
+    {
+        return false;
+    }
+    bool isSelf = (Target == Medic);
+    if (cmdProperties && !Medic->verifyAbility(cmdProperties->mAbilityCrc))
+    {
+        gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "cannot_heal"), Medic);
+        return false;
+    }
+    if (!CheckMedicRange(Medic, Target, 6.0f))
+    {
+        return false;
+    }
+    if (!gCombatManager->hasDot(Target, kind))
+    {
+        std::wstring what = (kind == "poison") ? L"poisoned" : L"diseased";
+        gMessageLib->SendSystemMessage((isSelf ? L"You are not " : L"Your target is not ") + what + L".", Medic);
+        return false;
+    }
+    // medic_cure_poison_a/b/c and medic_cure_disease_a/b/c (item_types).
+    // The area packs are for the area commands, not done yet.
+    static const std::vector<uint32> poisonPacks = { 1781, 1785, 1786 };
+    static const std::vector<uint32> diseasePacks = { 1775, 1779, 1780 };
+    Medicine* pack = FindMedicine(Medic, kind == "poison" ? poisonPacks : diseasePacks);
+    if (!pack)
+    {
+        gMessageLib->SendSystemMessage(kind == "poison" ? L"You need a poison cure pack." : L"You need a disease cure pack.", Medic);
+        return false;
+    }
+    if (!spendTreatment(Medic, Target, pack, cmdProperties))
+    {
+        return false;
+    }
+    // A cure ends the condition outright: the packs' Cure Effectiveness
+    // against a strong poison or disease isn't modelled yet.
+    gCombatManager->cureDot(Target, kind);
+    if (!isSelf)
+    {
+        gMessageLib->SendSystemMessage(kind == "poison" ? L"You cure your target's poison." : L"You cure your target's disease.", Medic);
+    }
+    return true;
+}
+
+bool MedicManager::HealState(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties, const std::string& state)
+{
+    struct StatePack { const char* name; CreatureState state; uint32 itemType; };
+    // medic_blinded_a, medic_dizzy_a, medic_intimidated_a, medic_stunned_a.
+    static const StatePack packs[] = {
+        { "blinded", CreatureState_Blinded, 1774 },
+        { "dizzy", CreatureState_Dizzy, 1841 },
+        { "intimidated", CreatureState_Intimidated, 1880 },
+        { "stunned", CreatureState_Stunned, 1900 },
+    };
+    const StatePack* pack = NULL;
+    for (const StatePack& candidate : packs)
+    {
+        if (state == candidate.name)
+        {
+            pack = &candidate;
+        }
+    }
+    if (!pack)
+    {
+        gMessageLib->SendSystemMessage(L"Name the state to heal: blinded, dizzy, intimidated or stunned.", Medic);
+        return false;
+    }
+    bool isSelf = (Target == Medic);
+    if (cmdProperties && !Medic->verifyAbility(cmdProperties->mAbilityCrc))
+    {
+        gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "cannot_heal"), Medic);
+        return false;
+    }
+    if (!CheckMedicRange(Medic, Target, 6.0f))
+    {
+        return false;
+    }
+    std::wstring name(state.begin(), state.end());
+    if (!Target->states.checkState(pack->state))
+    {
+        gMessageLib->SendSystemMessage((isSelf ? L"You are not " : L"Your target is not ") + name + L".", Medic);
+        return false;
+    }
+    Medicine* medicine = FindMedicine(Medic, std::vector<uint32>(1, pack->itemType));
+    if (!medicine)
+    {
+        gMessageLib->SendSystemMessage(L"You need a pack for that state (" + name + L").", Medic);
+        return false;
+    }
+    if (!spendTreatment(Medic, Target, medicine, cmdProperties))
+    {
+        return false;
+    }
+    gStateManager.removeActionState(Target, pack->state);
+    if (!isSelf)
+    {
+        gMessageLib->SendSystemMessage(L"Your target is no longer " + name + L".", Medic);
+    }
+    return true;
+}
+
+namespace {
+
+// A number attribute of a pack; 0 when it is missing or blank (packs
+// nobody crafted carry blank strengths and durations).
+float packNumber(Medicine* pack, const std::string& name)
+{
+    BString key(name.c_str());
+    if (!pack->hasAttribute(key))
+    {
+        return 0.0f;
+    }
+    std::string text = pack->getAttribute<std::string>(key);
+    return static_cast<float>(std::strtod(text.c_str(), NULL));
+}
+
+}
+
+bool MedicManager::HealEnhance(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties, const std::string& attribute)
+{
+    struct Enhancement { const char* name; uint64 attr; uint32 icon; uint32 firstType; uint32 tiers; };
+    // medpack_enhance_<attribute>_a to _d: four item types in a row each.
+    static const Enhancement enhancements[] = {
+        { "health", attr_health, medical_enhance_health, 1853, 4 },
+        { "strength", attr_strength, medical_enhance_strength, 1868, 4 },
+        { "constitution", attr_constitution, medical_enhance_constitution, 1846, 4 },
+        { "action", attr_action, medical_enhance_action, 1842, 4 },
+        { "quickness", attr_quickness, medical_enhance_quickness, 1860, 4 },
+        { "stamina", attr_stamina, medical_enhance_stamina, 1864, 4 },
+    };
+    const Enhancement* enhancement = NULL;
+    for (const Enhancement& candidate : enhancements)
+    {
+        if (attribute == candidate.name)
+        {
+            enhancement = &candidate;
+        }
+    }
+    if (!enhancement)
+    {
+        gMessageLib->SendSystemMessage(L"Name what to enhance: health, strength, constitution, action, quickness or stamina.", Medic);
+        return false;
+    }
+    if (cmdProperties && !Medic->verifyAbility(cmdProperties->mAbilityCrc))
+    {
+        gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "cannot_enhance"), Medic);
+        return false;
+    }
+    if (!CheckMedicRange(Medic, Target, 6.0f))
+    {
+        return false;
+    }
+    std::vector<uint32> types;
+    for (uint32 i = 0; i < enhancement->tiers; ++i)
+    {
+        types.push_back(enhancement->firstType + i);
+    }
+    Medicine* pack = FindMedicine(Medic, types);
+    std::wstring name(attribute.begin(), attribute.end());
+    if (!pack)
+    {
+        gMessageLib->SendSystemMessage(L"You need an enhancement pack for " + name + L".", Medic);
+        return false;
+    }
+
+    // The pack's crafted strength and duration (seconds). Packs nobody
+    // crafted have neither: 100 per tier (a = 100 ... d = 400) for 30
+    // minutes. Reconstructed, as is the medic's healing_wound_treatment
+    // adding 1% each.
+    uint32 tier = pack->getItemType() - enhancement->firstType;
+    float power = packNumber(pack, "examine_enhance_" + attribute);
+    if (power <= 0.0f)
+    {
+        power = 100.0f * (tier + 1);
+    }
+    float seconds = packNumber(pack, "examine_duration_" + attribute);
+    if (seconds <= 0.0f)
+    {
+        seconds = 1800.0f;
+    }
+    int32 amount = static_cast<int32>(power * (100 + Medic->getSkillModValue(SMod_healing_wound_treatment)) / 100);
+
+    if (!spendTreatment(Medic, Target, pack, cmdProperties))
+    {
+        return false;
+    }
+
+    // A new enhancement replaces the old one on that attribute.
+    if (Buff* old = Target->GetBuff(enhancement->icon))
+    {
+        Target->RemoveBuff(old);
+    }
+    Buff* buff = Buff::SimpleBuff(Target, Medic, static_cast<uint64>(seconds * 1000.0f), enhancement->icon, gWorldManager->GetCurrentGlobalTick());
+    buff->AddAttribute(new BuffAttribute(enhancement->attr, amount, 0, -amount));
+    Target->AddBuff(buff);
+
+    gMessageLib->SendSystemMessage(L"You enhance " + std::wstring(Target == Medic ? L"your" : L"your target's") + L" " + name + L" by " + std::to_wstring(amount) + L".", Medic);
+    if (Target != Medic)
+    {
+        gSkillManager->addExperience(XpType_medical, amount / 4, Medic);
+    }
+    return true;
+}
+
+bool MedicManager::ExtinguishFire(PlayerObject* Medic, PlayerObject* Target, ObjectControllerCmdProperties* cmdProperties)
+{
+    if (cmdProperties && !Medic->verifyAbility(cmdProperties->mAbilityCrc))
+    {
+        gMessageLib->SendSystemMessage(::common::OutOfBand("healing_response", "cannot_heal"), Medic);
+        return false;
+    }
+    if (!CheckMedicRange(Medic, Target, 6.0f))
+    {
+        return false;
+    }
+    bool isSelf = (Target == Medic);
+    if (!Target->states.checkState(CreatureState_OnFire))
+    {
+        gMessageLib->SendSystemMessage(isSelf ? L"You are not on fire." : L"Your target is not on fire.", Medic);
+        return false;
+    }
+    // medic_fire_blanket (item_types 1773).
+    Medicine* blanket = FindMedicine(Medic, std::vector<uint32>(1, 1773));
+    if (!blanket)
+    {
+        gMessageLib->SendSystemMessage(L"You need a fire blanket.", Medic);
+        return false;
+    }
+    if (!spendTreatment(Medic, Target, blanket, cmdProperties))
+    {
+        return false;
+    }
+    gStateManager.removeActionState(Target, CreatureState_OnFire);
     return true;
 }

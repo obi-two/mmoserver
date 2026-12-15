@@ -1,0 +1,27 @@
+# One MMOServer process: chat, login, ping or a zone (mmoserver@tatooine).
+# Stops when the ConnectionServer stops; mmoserver.target starts it again
+# once the ConnectionServer is back (Upholds).
+[Unit]
+Description=MMOServer %i
+After=mmoserver-connection.service
+BindsTo=mmoserver-connection.service
+PartOf=mmoserver.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+Environment=MMOSERVER_BIN=@BIN_DIR@
+WorkingDirectory=@BIN_DIR@
+ExecStart=@REPO@/deploy/linux/run-server.sh %i
+StandardInput=null
+Restart=always
+RestartSec=10
+# A zone saves on shutdown; give it time.
+TimeoutStopSec=60
+LimitCORE=infinity
+LimitNOFILE=65536
+
+[Install]
+WantedBy=mmoserver.target

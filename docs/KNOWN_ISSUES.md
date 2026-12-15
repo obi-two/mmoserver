@@ -214,6 +214,25 @@ disconnected. The zone keeps running with the player link-dead.
 Next step: capture `logs/connection.out` and `logs/tutorial.out` right after
 the disconnect, and compare with the client's own log if it has one.
 
+Seen again on the VM (Dec 2026, Tatooine, mid-fight with a trooper, debug
+build under gdb): the client went back to character selection, the zone
+logged `Session disconnect last received packet > 60 (93 s)` for its link
+to the ConnectionServer (`Removing Session(127.0.0.1, 5000)`), and every
+character then showed "Loading...". The cause of the silence is still
+unknown; the logs had no times, so the gap couldn't be placed. What
+followed was ours:
+
+- The zone ignored losing that link: the player stayed in the world, still
+  "connected", and the trooper kept fighting him; the zone never registered
+  again, so the ConnectionServer left the galaxy "Loading..." (it sets that
+  whenever a server drops) until a restart.
+- Now the zone logs the loss, saves its players and exits with status 1;
+  systemd restarts it, by hand `./server.sh restart`.
+- Every log line now starts with the time (`HH:MM:SS.mmm`). If it happens
+  again, compare the times around `Removing Session` in `logs/connection.out`
+  and the zone's log: a gap in the zone's own lines means the zone stalled,
+  none means the packets stopped somewhere else.
+
 ### 2. Zone crashes when a player reconnects — fixed
 
 Confirmed with a client: disconnecting and reconnecting no longer crashes the
@@ -2256,6 +2275,33 @@ Found while adding bleeding:
 Tested on the VM (Nov 2026): an entertainer dancing in a Bestine cantina
 healed a watching brawler's mind wounds and battle fatigue, and a medic's
 `/tendwound health` and `/tendwound action` healed wounds.
+
+Medic review, part 1 (Dec 2026):
+
+- The stimpack heals (`HealDamage`, `HealDamageRanged`) had the same
+  integer division. A ranged stimpack also multiplied in a city bonus of
+  0, so it never healed anything. It also healed before checking the
+  medic's mind, and ignored the target's wounds. All fixed.
+- `MedicManager::handleMessage` compiled its pattern once (`static`), so
+  every later caller matched the first caller's words. Fixed.
+- Cure Poison, Cure Disease and Heal State did nothing (empty handlers).
+  They now work with their packs (`docs/COMBAT.md`).
+- The poison cure pack `a` said "Condition Cured: Disease" when examined
+  (migration 124).
+- Heal Enhance (doctor buffs) and Extinguish Fire did nothing. `/healenhance
+  <health|strength|constitution|action|quickness|stamina>` now uses an
+  enhancement pack: its crafted strength and duration, raised 1% per point
+  of the doctor's `healing_wound_treatment`. Packs nobody crafted give 100
+  per tier (a to d) for 30 minutes. A new enhancement replaces the old one
+  on that attribute. Every number is reconstructed. `/extinguishfire` uses
+  a fire blanket to end the on-fire state. Nothing sets that state yet.
+- Still empty: Revive Player (it needs the death and cloning flow), the
+  area cures, and the poison and disease resistance packs (resistance
+  isn't modelled).
+- Network: `Session::_processDataOrderChannelB`'s rollover loop compared
+  against the wrong list's end. Once past its own list it would have read
+  garbage. Found while chasing the drops, which turned out to be the VM
+  freezing. Fixed.
 
 Still open: the entertainer group-buff code (`EntertainerManager.cpp`, the
 two `loc != ... || loc != ...` checks next to `dance_watch_stop_self` and

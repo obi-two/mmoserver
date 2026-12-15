@@ -1713,7 +1713,7 @@ void Session::_processDataOrderChannelB(Packet* packet)
         //jupp its on the rolloverlist
         //mRolloverWindowPacketList and WindowPacketList get accessed by the socketwritethread and by the socketreadthread both through the session
 
-        for (iterRoll = mRolloverWindowPacketList.begin(); iterRoll != mWindowPacketList.end(); iterRoll++)
+        for (iterRoll = mRolloverWindowPacketList.begin(); iterRoll != mRolloverWindowPacketList.end(); iterRoll++)
         {
             // Grab our window packet
             windowPacket = (*iterRoll);

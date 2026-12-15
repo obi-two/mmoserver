@@ -175,6 +175,22 @@ public:
     // fill health, action and mind up to their maximum less wounds (cloning)
     void			restoreMainPools();
 
+    // Worn armour's encumbrance for health, action and mind. Each lowers
+    // the pool's two secondary attributes: health strength and
+    // constitution, action quickness and stamina, mind focus and willpower
+    // (constitution, stamina and willpower set the regeneration).
+    void			setArmorEncumbrance(int32 health, int32 action, int32 mind, bool sendUpdate = true);
+    int32			getArmorEncumbrance(uint8 pool) const {
+        return pool < 3 ? mArmorEncumbrance[pool] : 0;
+    }
+    uint32			getEncumbranceUpdateCounter() const {
+        return mEncumbranceUpdateCounter;
+    }
+    uint32			advanceEncumbranceUpdateCounter(uint32 amount) {
+        mEncumbranceUpdateCounter += amount;
+        return mEncumbranceUpdateCounter;
+    }
+
     TargetStats		mTargetStats;
 
     HamBars			mHamBars;
@@ -197,6 +213,9 @@ private:
     bool			_regenForce();
 
     CreatureObject*	mParent;
+
+    int32			mArmorEncumbrance[3];
+    uint32			mEncumbranceUpdateCounter;
 
     uint64			mLastRegenTick;
     uint64			mTaskId;

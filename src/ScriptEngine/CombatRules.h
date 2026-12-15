@@ -39,9 +39,21 @@ struct lua_State;
 // out the outcome. The script runs in its own Lua state, apart from the
 // zone's scripts, and is called directly (no coroutines, no waiting).
 
+// A piece of armour a player wears (rules.wornArmor).
+struct CombatArmorPiece
+{
+    CombatArmorPiece() : armorRating(0), effectiveness(0), specialEffectiveness(0) {}
+
+    std::string                 kind;           // "composite", "bone"...: its folder in the client
+    std::vector<std::string>    locations;      // "chest", "head"...: where it is worn
+    int                         armorRating;    // 0-3, 0 if it has none of its own
+    float                       effectiveness;  // crafted %, 0 if none
+    float                       specialEffectiveness;   // crafted %, 0 if none
+};
+
 struct CombatSide
 {
-    CombatSide() : kind("creature"), posture("standing"), armorRating(0), toHit(-1.0f) {}
+    CombatSide() : kind("creature"), posture("standing"), armorRating(0), toHit(-1.0f), hasWorn(false) {}
 
     std::string                     kind;       // "player", "creature", "object"
     std::string                     posture;    // "standing", "kneeling", "prone", "other"
@@ -51,6 +63,9 @@ struct CombatSide
     float                           toHit;      // creature to-hit %, < 0 if unknown
     std::vector<std::string>        states;     // "intimidated", "stunned", ...
     std::map<std::string, float>    buffs;      // "berserk", "center_of_being" -> strength
+    std::vector<std::string>        specials;   // creatures: their special attacks ("Stun Attack"...)
+    bool                            hasWorn;    // players: worn armour replaces armor/armorRating
+    std::vector<CombatArmorPiece>   worn;
 };
 
 struct CombatWeapon
@@ -61,6 +76,7 @@ struct CombatWeapon
         , healthCost(0), actionCost(0), mindCost(0), woundChance(0) {}
 
     std::string group;          // "pistol", "carbine", "rifle", "unarmed", ...
+    std::string kind;           // the template's name: "rifle_acid_beam", "heavy_rocket_launcher", ""
     std::string damageType;     // "energy", "kinetic", ...
     float       minDamage;
     float       maxDamage;
@@ -101,6 +117,7 @@ struct CombatAttack
     float           delayMultiplier;
     std::string     pool;       // "" for the default attack
     bool            special;    // a special move, not the default attack
+    std::string     command;    // the command, lower case: "fireacidsingle1", "" for none
     float           accuracyBonus;
     float           healthCostMultiplier;
     float           actionCostMultiplier;
@@ -111,19 +128,29 @@ struct CombatAttack
 struct CombatOutcome
 {
     CombatOutcome() : ok(false), hit(false), chance(0), damage(0), pool("health"), delay(2.0f), wound(0), fatigue(0)
-        , bleed(0), bleedInterval(0), bleedDuration(0) {}
+        , bleed(0), bleedInterval(0), bleedDuration(0), dotPerTick(0), dotInterval(0), dotDuration(0), dotWound(false) {}
 
     bool        ok;         // false if the script failed; the rest are defaults then
     bool        hit;
     float       chance;     // %
     int         damage;
     std::string pool;       // "health", "action", "mind"
+    std::string location;   // the body part a hit on a player landed on, "" if none
+    std::string armor;      // the kind of armour worn there, "none", "" if not a player
     float       delay;      // seconds to the next attack
     int         wound;      // wound to the pool hit
     float       fatigue;    // battle fatigue the defender gains (fractions add up)
     int         bleed;          // the wounded pool loses this per tick...
     float       bleedInterval;  // ...every this many seconds...
     float       bleedDuration;  // ...for this many seconds
+    std::string special;        // a creature's special attack used ("Mild Poison"), "" if none
+    // Poison or disease the hit leaves (rules.dot): kind "" if none.
+    std::string dotKind;        // "poison", "disease"
+    std::string dotPool;        // "health", "action", "mind"
+    int         dotPerTick;
+    float       dotInterval;    // seconds
+    float       dotDuration;    // seconds
+    bool        dotWound;       // wounds the pool rather than damaging it
     // The effects that landed: name ("knockdown", "stun"...), seconds.
     std::vector<std::pair<std::string, float> > effects;
 };
@@ -144,6 +171,10 @@ public:
     bool            maxRange(const CombatWeapon& weapon, float& range);
     // What a special costs (rules.costs); false (and 0s) if no rules.
     bool            costs(const CombatAttack& attack, int& health, int& action, int& mind);
+    // The encumbrance of a piece of armour nobody crafted, of the kind, worn
+    // over the location (rules.armorEncumbrance); false (and 0s) if no rules.
+    bool            armorEncumbrance(const std::string& kind, const std::string& location,
+                                     int& health, int& action, int& mind);
     // The count-th incap within the window (1 for the first): whether it
     // kills, else its length in seconds; and the window's length in seconds.
     bool            incap(int count, bool& dies, int& seconds);
@@ -154,9 +185,18 @@ public:
     bool            moveReach(const std::string& name, std::string& kind, float& range, float& radius);
     bool            move(const std::string& name, const CombatAttack& attack, float baseChance,
                          bool& landed, float& chance, float& duration);
-    // A self buff (Berserk, Center of Being) for attack.attacker holding
-    // attack.weapon: the buff, its strength and duration in seconds. False
-    // if it cannot be used; reason says why ("melee", "skill", "unknown").
+    // Why the attack may not be made now ("prone_point_blank"), "" if it may
+    // (rules.refusal).
+    std::string     refusal(const CombatAttack& attack);
+    // A number in the rules table (rules.POSTURE_EFFECT_DURATION...); false
+    // and value unchanged if there is none.
+    bool            constant(const char* name, float& value);
+    // Whether a dizzy creature changing posture falls (rules.dizzyFall).
+    bool            dizzyFall(const CombatSide& side, float& chance);
+    // A self buff (Berserk, Center of Being, Aim, Take Cover) for
+    // attack.attacker holding attack.weapon: the buff, its strength and
+    // duration in seconds. False if it cannot be used; reason says why
+    // ("melee", "skill", "ranged", "unknown").
     bool            selfBuff(const std::string& name, const CombatAttack& attack, std::string& buff,
                              float& strength, float& duration, std::string& reason);
     // A scout's harvest of a creature table quantity with the given

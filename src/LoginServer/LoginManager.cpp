@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "LoginManager.h"
 #include "LoginServer/Password.h"
+#include "LoginServer/LoginThrottle.h"
 
 
 #ifdef ERROR
@@ -92,6 +93,13 @@ void LoginManager::Process(void)
     {
         mLastHeartbeat = Anh_Utils::Clock::getSingleton()->getLocalTime();
         LOG(INFO) << "LoginServer Heartbeat. Total clients (non-unique) processed since boot [" << mNumClientsProcessed << "]";
+    }
+
+    // Forget login attempts no limit needs any more.
+    if ((Anh_Utils::Clock::getSingleton()->getLocalTime() - mLastThrottlePrune) > 60000)
+    {
+        mLastThrottlePrune = Anh_Utils::Clock::getSingleton()->getLocalTime();
+        mThrottle.prune(mLastThrottlePrune);
     }
 }
 
@@ -288,6 +296,11 @@ void LoginManager::_handleLoginClientId(LoginClient* client, Message* message)
     
     LOG(INFO) << "Login request for account: [" << username.getAnsi() << "]";
 
+    if (!_admitLogin(client, username.getAnsi()))
+    {
+        return;
+    }
+
     client->setUsername(username);
     client->setPassword(password);
 
@@ -359,11 +372,19 @@ void LoginManager::_authenticateClient(LoginClient* client, DatabaseResult* resu
         
         LOG(INFO) << "Login: AccountId: " << data.mId << " Name: " << data.mUsername;
 
+        if (passwordLogin)
+        {
+            mThrottle.recordSuccess(client->getUsername().getAnsi());
+        }
         _sendAuthSucceeded(client);
     }
     else
     {
         LOG(WARNING) << " Login failed for username: " <<  client->getUsername().getAnsi();
+        if (passwordLogin)
+        {
+            mThrottle.recordFailure(client->getUsername().getAnsi(), Anh_Utils::Clock::getSingleton()->getLocalTime());
+        }
         _sendLoginFailed(client);
     }
 
@@ -402,6 +423,38 @@ bool LoginManager::_checkPassword(LoginClient* client, const AccountData& data)
     default:
         return false;
     }
+}
+
+//======================================================================================================================
+bool LoginManager::_admitLogin(LoginClient* client, const std::string& username)
+{
+    Session* session = client->getSession();
+    const uint32 address = session ? session->getAddress() : 0;
+    const LoginThrottle::Verdict verdict =
+        mThrottle.tryAttempt(address, username, Anh_Utils::Clock::getSingleton()->getLocalTime());
+    if (verdict == LoginThrottle::Verdict::Allow)
+    {
+        return true;
+    }
+
+    LOG(WARNING) << "Login refused for [" << username << "] from "
+                 << (session ? session->getAddressString() : "?") << ": " << LoginThrottle::describe(verdict);
+
+    BString errType, errMsg;
+    errType = "Login";
+    errMsg = verdict == LoginThrottle::Verdict::Busy
+        ? "The server is busy. Please try again in a moment."
+        : "Too many login attempts. Please wait a few minutes and try again.";
+
+    gMessageFactory->StartMessage();
+    gMessageFactory->addUint32(opErrorMessage);
+    gMessageFactory->addString(errType);
+    gMessageFactory->addString(errMsg);
+    gMessageFactory->addUint8(0);
+
+    client->SendChannelA(gMessageFactory->EndMessage(), 3, false);
+    client->Disconnect(6);
+    return false;
 }
 
 //======================================================================================================================
@@ -705,6 +758,11 @@ void LoginManager::_handleLauncherSession(LoginClient* client, Message* message)
         return;
     }
 
+    if (!_admitLogin(client, username.getAnsi()))
+    {
+        return;
+    }
+
     client->setUsername(username);
     client->setPassword(password);
 
@@ -743,6 +801,8 @@ void LoginManager::_getLauncherSessionKey(LoginClient* client, DatabaseResult* r
     // No result: the query failed (logged); refuse the login.
     if (found && _checkPassword(client, data))
     {
+        mThrottle.recordSuccess(client->getUsername().getAnsi());
+
         //we have the account id
         client->setAccountId(data.mId);
 
@@ -760,6 +820,7 @@ void LoginManager::_getLauncherSessionKey(LoginClient* client, DatabaseResult* r
     else
     {
         LOG(WARNING) << " Launcher login failed for username: "  << client->getUsername().getAnsi();
+        mThrottle.recordFailure(client->getUsername().getAnsi(), Anh_Utils::Clock::getSingleton()->getLocalTime());
         _sendLoginFailed(client);
     }
 

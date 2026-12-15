@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ObjectControllerOpcodes.h"
 #include "ObjectControllerCommandMap.h"
 #include "PlayerObject.h"
+#include "CombatManager.h"
 #include "StateManager.h"
 #include "CellObject.h"
 #include "WorldManager.h"
@@ -141,6 +142,10 @@ void ObjectController::_handleStand(uint64 targetId,Message* message,ObjectContr
 {
     PlayerObject*	playerObject = dynamic_cast<PlayerObject*>(mObject);
 
+    // dizzy: may fall instead (rules.dizzyFall)
+    if(playerObject && gCombatManager && gCombatManager->checkDizzyFall(playerObject))
+        return;
+
     if(playerObject)
         gStateManager.setCurrentPostureState(playerObject, CreaturePosture_Upright);
 }
@@ -167,8 +172,11 @@ void ObjectController::_handleKneel(uint64 targetId,Message* message,ObjectContr
 {
     PlayerObject*	playerObject = dynamic_cast<PlayerObject*>(mObject);
 
+    // dizzy: may fall instead (rules.dizzyFall)
+    if(playerObject && gCombatManager && gCombatManager->checkDizzyFall(playerObject))
+        return;
+
     if(playerObject)
-		
 		gStateManager.setCurrentPostureState(playerObject, CreaturePosture_Crouched);
 }
 
