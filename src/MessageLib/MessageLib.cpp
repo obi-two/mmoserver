@@ -148,6 +148,10 @@ bool MessageLib::_checkDistance(const glm::vec3& mPosition1, Object* object, uin
     //just send everything we have
     if(heapWarningLevel < 4)
         return true;
+    // The heap is 90% full: movement can wait (the clients smooth it over),
+    // the zone overflowing its heap can't (KNOWN_ISSUES #70).
+    else if (heapWarningLevel >= 9)
+        return false;
     else if (heapWarningLevel < 6)
     {
         if(glm::distance(object->mPosition, mPosition1) < 96)

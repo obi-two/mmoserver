@@ -596,9 +596,29 @@ void ScoutManager::handleHarvestCorpse(PlayerObject* player, CreatureObject* tar
     {
         gSkillManager->addExperience(XpType_scout, xp, player);
     }
+    // The wording of 2003-05 screenshots (swgemu.tafirehawk.com/ScreenShots/
+    // 0125, 0126 and 0035 (2)); the client's line goes on to say how the
+    // creature was ("fat and healthy", "of medium size"), not yet known here.
     std::string name = resource->getName().getAnsi();
-    gMessageLib->SendSystemMessage(L"You harvest " + std::to_wstring(amount) + L" units of "
-        + std::wstring(name.begin(), name.end()) + L".", player);
+    std::wstring resourceName(name.begin(), name.end());
+    gMessageLib->SendSystemMessage(L"You harvested " + std::to_wstring(amount) + L" unit(s) of "
+        + resourceName + L".", player);
+    if (player->getGroupId() != 0)
+    {
+        std::string harvester = player->getFirstName().getAnsi();
+        // The creature's name key (canyon_krayt_dragon) as words, with its article.
+        std::string corpse = creature->getSpeciesString().getAnsi();
+        std::replace(corpse.begin(), corpse.end(), '_', ' ');
+        corpse = (corpse.find_first_of("aeiou") == 0 ? "an " : "a ") + corpse;
+        std::wstring groupText = L"[GROUP] " + std::wstring(harvester.begin(), harvester.end()) + L" harvested "
+            + std::to_wstring(amount) + L" units of " + resourceName + L" resource from corpse of "
+            + std::wstring(corpse.begin(), corpse.end()) + L".";
+        PlayerList members = player->getInRangeGroupMembers(false);
+        for (PlayerObject* member : members)
+        {
+            gMessageLib->SendSystemMessage(groupText, member);
+        }
+    }
     LOG(INFO) << "Harvest by " << player->getId() << " from " << creature->getId() << ": " << amount
               << " " << typeKey << " (" << resource->getName().getAnsi() << "), " << xp << " scout XP";
 }

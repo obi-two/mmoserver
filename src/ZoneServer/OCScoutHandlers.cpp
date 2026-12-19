@@ -36,6 +36,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "NetworkManager/MessageFactory.h"
 #include "NetworkManager/Message.h"
 #include "ScoutManager.h"
+#include "CombatManager.h"
+#include "SkillEnums.h"
 #include "ForageManager.h"
 #include "WorldManager.h"
 #include "PlayerObject.h"
@@ -93,8 +95,19 @@ void ObjectController::_handleHarvestCorpse(uint64 targetId,Message* message,Obj
 // maskscent
 //
 
+// Hides the scout from creatures for a while (mask_scent skill mod;
+// CombatManager::hideFromCreatures).
 void ObjectController::_handleMaskScent(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* scout = dynamic_cast<PlayerObject*>(mObject);
+    if (!scout || scout->isDead() || scout->isIncapacitated())
+    {
+        return;
+    }
+    if (gCombatManager->hideFromCreatures(scout, scout, scout->getSkillModValue(SMod_mask_scent)))
+    {
+        gMessageLib->SendSystemMessage(L"You mask your scent.", scout);
+    }
 }
 
 //=============================================================================================================================

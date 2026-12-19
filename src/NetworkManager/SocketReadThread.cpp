@@ -352,8 +352,16 @@ void SocketReadThread::run(void)
                     // Decrypt the packet
                     mCompCryptor->Decrypt(mReceivePacket->getData() + 2, recvLen - 4, session->getEncryptKey());  // don't hardcode the header buffer or CRC len.
 
-                    // Decompress the packet
-                    decompressLen = mCompCryptor->Decompress(mReceivePacket->getData() + 2, recvLen - 5, mDecompressPacket->getData() + 2, mDecompressPacket->getMaxPayload() - 5);
+                    // Decompress the packet, but only if the sender's flag
+                    // byte (just before the CRC) says it is compressed. The
+                    // zlib 'x' check alone isn't enough: an uncompressed
+                    // packet whose sequence number is 0x78xx also starts
+                    // with 'x' (about 1 in 256 on a busy server link).
+                    decompressLen = 0;
+                    if (*(uint8*)(mReceivePacket->getData() + recvLen - 3) == 1)
+                    {
+                        decompressLen = mCompCryptor->Decompress(mReceivePacket->getData() + 2, recvLen - 5, mDecompressPacket->getData() + 2, mDecompressPacket->getMaxPayload() - 5);
+                    }
 
                     if(decompressLen > 0)
                     {
@@ -442,7 +450,14 @@ void SocketReadThread::run(void)
             }
         }
 
-        boost::this_thread::sleep(boost::posix_time::microseconds(10));
+        // No sleep here: select above already waits when there is nothing
+        // to read. A sleep after every packet (it was 10 microseconds, in
+        // practice ~60 with Linux's timer slack) capped each socket at
+        // roughly 15,000 packets a second; past that the kernel's receive
+        // buffer filled and it threw packets away. At ~140 bots the
+        // ConnectionServer dropped millions, sessions timed out and the
+        // zone saw its link to the ConnectionServer lose packets
+        // (KNOWN_ISSUES #69, #72).
     }
 
     // Shutdown internally

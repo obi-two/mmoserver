@@ -84,8 +84,8 @@ ConnectionServer::ConnectionServer(int argc, char* argv[]) :
     LOG(WARNING) << "ConnectionServer Startup";
 
 	configuration_options_description_.add_options()
-		("ClientServiceMessageHeap", boost::program_options::value<uint32_t>()->default_value(50000), "")
-		("ServerServiceMessageHeap", boost::program_options::value<uint32_t>()->default_value(50000), "")
+		("ClientServiceMessageHeap", boost::program_options::value<uint32_t>()->default_value(200000), "")
+		("ServerServiceMessageHeap", boost::program_options::value<uint32_t>()->default_value(200000), "")
 		("ClusterBindAddress", boost::program_options::value<std::string>()->default_value("127.0.0.1"), "")
 		("ClusterBindPort", boost::program_options::value<uint16_t>()->default_value(5000))
 		("ClusterId", boost::program_options::value<uint32_t>()->default_value(2))

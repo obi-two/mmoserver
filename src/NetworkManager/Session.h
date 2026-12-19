@@ -213,6 +213,9 @@ public:
     void						  setServerService(bool yes) {
         mServerService = yes;
     }
+    // A game client too far behind (see Session.cpp).
+    bool                          _clientBacklogged(size_t limit);
+
     bool						  getServerService() {
         return mServerService;
     }

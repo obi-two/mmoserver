@@ -155,7 +155,8 @@ uint64 LairObject::handleState(uint64 timeOverdue)
             this->spawn();
             this->spawnInitialWave();
             mLairState = State_LairIdle;
-            LOG(INFO) << "Lair " << this->getId() << " spawned with " << this->mWaveSize << " creatures at "
+            LOG(INFO) << "Lair " << this->getId() << " (" << this->getSpeciesString().getAnsi() << ", lairs row " << this->mLairsTypeId
+                      << ") spawned with " << this->mWaveSize << " creatures at "
                       << this->mPosition.x << ", " << this->mPosition.z;
         }
     }

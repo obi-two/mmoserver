@@ -90,12 +90,12 @@ the boxes give is below.
 | Entertainer, dancer, musician | Tested | Including healing mind and battle fatigue |
 | Image designer | Code | `ImageDesignManager.cpp` (937 lines) |
 | Artisan and the crafting professions | Code | Crafting, experimentation and schematics are the largest system |
-| Scout | Partial | Harvesting corpses and foraging; camps and traps not checked |
-| Ranger | Stub | 3 handlers (72 lines) |
+| Scout | Partial | Harvesting corpses, foraging, Mask Scent, creature_hit_bonus (`docs/COMBAT.md`); traps not in |
+| Ranger | Partial | Conceal, Rescue, creature_hit_bonus (`docs/COMBAT.md`); no area tracking, traps or camouflage kits |
 | Creature handler | Missing | Taming, pets and their commands; handler file is empty |
 | Bio-engineer | Stub | 53 lines |
-| Bounty hunter | Stub | No bounty missions or player bounties |
-| Smuggler | Stub | Feign death only; no slicing or spice |
+| Bounty hunter | Partial | Combat side done: lightning rifle and its specials, cones, Bleeding Shot, mitigation (`docs/COMBAT.md`); no bounty missions, droids or player bounties |
+| Smuggler | Partial | Feign Death works, Melee Damage Mitigation, specials (`docs/COMBAT.md`); no slicing or spice |
 | Commando | Partial | Heavy and thrown weapon mods, flame and acid specials, Ranged Damage Mitigation, grenades with a blast (`docs/COMBAT.md`); no weapon certifications yet |
 | Squad leader | Partial | Sysgroup, Steady Aim, Volley Fire, Form Up, Retreat and the group defence mods (`docs/COMBAT.md`); Rally and Boost Morale not in; leader not checked |
 | Politician | Missing | Needs player cities |

@@ -51,7 +51,8 @@ enum LoginClientState
 class LoginClient : public NetworkClient
 {
 public:
-    LoginClient(void) : mState(LCSTATE_ClientCreated) {};
+    LoginClient(void) : mState(LCSTATE_ClientCreated), mAccountId(0), mCharsAllowed(0), mCsr(0),
+        mPendingQueries(0), mDisconnected(false) {};
     virtual                     ~LoginClient(void) {};
 
     LoginClientState            getState(void)                            {
@@ -91,6 +92,24 @@ public:
     void                        setCsr(int8 csr)							{
         mCsr = csr;
     };
+
+    // Database queries that will call back with this client. A client that
+    // disconnects while one runs is kept until the last one comes back.
+    void                        queryStarted()                            {
+        ++mPendingQueries;
+    }
+    void                        queryFinished()                           {
+        if (mPendingQueries) --mPendingQueries;
+    }
+    bool                        hasPendingQueries() const                 {
+        return mPendingQueries != 0;
+    }
+    bool                        isDisconnected() const                    {
+        return mDisconnected;
+    }
+    void                        setDisconnected()                         {
+        mDisconnected = true;
+    }
 private:
     LoginClientState            mState;
     uint32                      mAccountId;
@@ -98,6 +117,8 @@ private:
     BString                      mPassword;
     uint32                      mCharsAllowed;
     int8						  mCsr;
+    uint32                      mPendingQueries;
+    bool                        mDisconnected;
 };
 
 

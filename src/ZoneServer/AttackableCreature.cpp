@@ -706,6 +706,7 @@ void AttackableCreature::_think(void)
     {
         CreatureObject* target = dynamic_cast<CreatureObject*>(getTarget());
         if (target && !target->isDead() && !target->isIncapacitated()
+                && !target->states.checkState(CreatureState_FeignDeath)
                 && checkDefenderList(target->getId()) && _withinLeash(target))
         {
             // Out of reach with nowhere further to go (a rancor at its leash,
@@ -818,6 +819,8 @@ PlayerObject* AttackableCreature::_nearestPlayer(float range, bool includeIgnore
     {
         PlayerObject* player = dynamic_cast<PlayerObject*>(*it);
         if (!player || !player->isConnected() || player->isDead() || player->isIncapacitated()
+                || player->states.checkState(CreatureState_FeignDeath)
+                || player->states.checkState(CreatureState_MaskScent)
                 || ((player->isIgnoredByNpcs() || player->isGod()) && !includeIgnored) || !_sameBuilding(player)
                 || (factionEnemiesOnly && !areFactionEnemies(this, player)))
         {
@@ -870,7 +873,8 @@ uint64 AttackableCreature::_liveDefender(void)
     for (ObjectIDList::iterator it = defenders->begin(); it != defenders->end(); ++it)
     {
         CreatureObject* defender = dynamic_cast<CreatureObject*>(gWorldManager->getObjectById(*it));
-        if (defender && !defender->isDead() && !defender->isIncapacitated() && _withinLeash(defender))
+        if (defender && !defender->isDead() && !defender->isIncapacitated()
+                && !defender->states.checkState(CreatureState_FeignDeath) && _withinLeash(defender))
         {
             return defender->getId();
         }

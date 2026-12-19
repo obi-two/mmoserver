@@ -141,6 +141,8 @@ unsigned int
     SUI_Window_CharacterBuilder_ListBox_BoneArmorMenu,
     SUI_Window_CharacterBuilder_ListBox_CompositeArmorMenu,
     SUI_Window_CharacterBuilder_ListBox_UbeseArmorMenu,
+    //Medicine
+    SUI_Window_CharacterBuilder_ListBox_MedicineMenu,
 
     //4th level menus
     //Harvesters

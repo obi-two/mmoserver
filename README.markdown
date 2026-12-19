@@ -13,6 +13,7 @@ started are on the [wiki](https://github.com/swganh/mmoserver/wiki) (kept in
 - [docs/TEST_PLAN.md](docs/TEST_PLAN.md): client tests, done and to do
 - [docs/PUBLIC_TESTING.md](docs/PUBLIC_TESTING.md): for public testers: connecting, what to try, reporting bugs
 - [docs/WINDOWS.md](docs/WINDOWS.md): the Windows development environment
+- [tools/stressbot](tools/stressbot/README.md): load-testing the servers with bots
 - [docs/SCRIPTING.md](docs/SCRIPTING.md): the plan for scripts and content
 - [docs/CODE_REVIEW_2026.md](docs/CODE_REVIEW_2026.md): the code review the
   revival started from

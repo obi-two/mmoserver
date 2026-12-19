@@ -34,6 +34,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "Utils/typedefs.h"
 #include "DatabaseManager/DatabaseCallback.h"
 #include "ScriptEngine/CombatRules.h"
+#include "CreatureEnums.h"
 
 #include <string>
 #include <vector>
@@ -88,6 +89,16 @@ public:
     std::vector<PlayerObject*>	squad(PlayerObject* leader);
     // Steady Aim: the aim bonus for the creature's next attack.
     void					grantAim(CreatureObject* creature, float strength);
+    // Sets an action state on the creature and removes it after the seconds
+    // (Mask Scent, Conceal); a state already timed is timed again.
+    void					timeState(CreatureObject* creature, CreatureState state, float seconds);
+    // Mask Scent / Conceal: hides the creature from creatures that have not
+    // seen it yet, for the rules' time plus the skill points'. False (and a
+    // message to the user) in combat.
+    bool					hideFromCreatures(PlayerObject* user, CreatureObject* hidden, int32 skillPoints);
+    // Rescue: each creature fighting the ally may turn on the rescuer
+    // (rules.RESCUE_CHANCE plus the rescue skill points); how many did.
+    int						rescue(PlayerObject* rescuer, CreatureObject* ally, int32 skillPoints);
 
     // The combat rules script, shared with NpcManager.
     CombatRules&			rules() { return mRules; }

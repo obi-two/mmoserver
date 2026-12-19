@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "TradeManager.h"
 #include "SkillManager.h"
 #include "StateManager.h"
+#include "CombatManager.h"
 #include "Buff.h"
 #include "ResourceType.h"
 #include "ResourceCategory.h"
@@ -259,6 +260,7 @@ void CharacterBuilderTerminal::InitItems()
     mItemMenu.push_back("Tools");
     mItemMenu.push_back("Weapons");
     mItemMenu.push_back("Armor");
+    mItemMenu.push_back("Medicine");
     
     InitStructures();
     InitFurniture();
@@ -267,6 +269,7 @@ void CharacterBuilderTerminal::InitItems()
     InitTools();
     InitWeapons();
     InitArmor();
+    InitMedicine();
 }
 void CharacterBuilderTerminal::InitStructures()
 {
@@ -582,6 +585,33 @@ void CharacterBuilderTerminal::InitWeapons()
     mRifleMenu.push_back("Tusken");
     mRifleMenu.push_back("Tusken (Victor)");
 }
+// Medicine for testing the medic: stims, cure and state packs, wound packs,
+// enhancement packs. Item type ids from item_types (all in frog_items).
+void CharacterBuilderTerminal::InitMedicine()
+{
+    static const struct { const char* label; uint32 type; } kMedicine[] = {
+        { "Stimpack A", 1768 }, { "Stimpack B", 1769 }, { "Stimpack C", 1770 },
+        { "Stimpack D", 1771 }, { "Stimpack E", 1772 },
+        { "Cure Disease Pack A", 1775 }, { "Cure Disease Pack B", 1779 }, { "Cure Disease Pack C", 1780 },
+        { "Cure Poison Pack A", 1781 }, { "Cure Poison Pack B", 1785 }, { "Cure Poison Pack C", 1786 },
+        { "Fire Blanket", 1773 },
+        { "Blinded State Pack", 1774 }, { "Dizzy State Pack", 1841 },
+        { "Intimidated State Pack", 1880 }, { "Stunned State Pack", 1900 },
+        { "Wound Pack Health A", 1911 }, { "Wound Pack Action A", 1901 },
+        { "Wound Pack Strength A", 1926 }, { "Wound Pack Constitution A", 1906 },
+        { "Wound Pack Quickness A", 1916 }, { "Wound Pack Stamina A", 1921 },
+        { "Enhance Health A", 1853 }, { "Enhance Action A", 1842 },
+        { "Enhance Strength A", 1868 }, { "Enhance Constitution A", 1846 },
+        { "Enhance Quickness A", 1860 }, { "Enhance Stamina A", 1864 },
+        { "Enhance Poison Resistance A", 1857 }, { "Enhance Disease Resistance A", 1850 },
+        { "Revive Pack", 1899 },
+    };
+    for (size_t i = 0; i < sizeof(kMedicine) / sizeof(kMedicine[0]); ++i)
+    {
+        mMedicineMenu.push_back(kMedicine[i].label);
+        mMedicineTypes.push_back(kMedicine[i].type);
+    }
+}
 void CharacterBuilderTerminal::InitArmor()
 {
     mArmorMenu.push_back("Bone Armor");
@@ -638,6 +668,27 @@ void CharacterBuilderTerminal::prepareCustomRadialMenu(CreatureObject* creatureO
 }
 
 //=============================================================================
+
+namespace {
+// The frog's Poisoned, Bleeding and Diseased states: a real dose (as a
+// creature's mild special gives), not just the state's icon, so the medic's
+// cures and the states' ending can be tested.
+void frogDot(PlayerObject* player, const char* kind, const char* pool, int perTick, float interval, float duration, bool wound)
+{
+    if (!gCombatManager)
+    {
+        return;
+    }
+    CombatOutcome outcome;
+    outcome.dotKind = kind;
+    outcome.dotPool = pool;
+    outcome.dotPerTick = perTick;
+    outcome.dotInterval = interval;
+    outcome.dotDuration = duration;
+    outcome.dotWound = wound;
+    gCombatManager->applyDot(player, outcome);
+}
+}
 
 void CharacterBuilderTerminal::GiveItem(PlayerObject* playerObject, uint32 inputId)
 {
@@ -1203,6 +1254,12 @@ void CharacterBuilderTerminal::_handleItemMenu(PlayerObject* playerObject, uint3
             _openList(playerObject,"handleArmorMenu","Armor","Select a category.",mArmorMenu,SUI_Window_CharacterBuilder_ListBox_ArmorMenu);
         }
         break;
+    case 7://Medicine
+        if(playerObject->isConnected())
+        {
+            _openList(playerObject,"handleMedicineMenu","Medicine","Select an item.",mMedicineMenu,SUI_Window_CharacterBuilder_ListBox_MedicineMenu);
+        }
+        break;
     default:
         break;
     }
@@ -1503,13 +1560,13 @@ void CharacterBuilderTerminal::_handleStateMenu(PlayerObject* playerObject, uint
         gStateManager.setCurrentActionState(playerObject, CreatureState_MaskScent);
         break;
     case 18:
-        gStateManager.setCurrentActionState(playerObject, CreatureState_Poisoned);
+        frogDot(playerObject, "poison", "health", 10, 5, 60, false);
         break;
     case 19:
-        gStateManager.setCurrentActionState(playerObject, CreatureState_Bleeding);
+        frogDot(playerObject, "bleed", "health", 10, 5, 30, false);
         break;
     case 20:
-        gStateManager.setCurrentActionState(playerObject, CreatureState_Diseased);
+        frogDot(playerObject, "disease", "health", 10, 10, 120, true);
         break;
     case 21:
         gStateManager.setCurrentActionState(playerObject, CreatureState_OnFire);
@@ -2717,6 +2774,12 @@ void CharacterBuilderTerminal::_dispatchUIEvent(PlayerObject* playerObject, uint
         break;
     case SUI_Window_CharacterBuilder_ListBox_UbeseArmorMenu:
         _handleUbeseArmorMenu(playerObject, action, element, inputStr, window);
+        break;
+    case SUI_Window_CharacterBuilder_ListBox_MedicineMenu:
+        if (element >= 0 && static_cast<size_t>(element) < mMedicineTypes.size())
+        {
+            GiveItem(playerObject, mMedicineTypes[element]);
+        }
         break;
     case SUI_Window_CharacterBuilder_ListBox_FloraMenu:
         GiveItem(playerObject,1601+element);

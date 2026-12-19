@@ -68,6 +68,20 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "NetworkManager/SocketWriteThread.h"
 
 //======================================================================================================================
+// A game client that doesn't keep up (its packets aren't acknowledged, so
+// they pile up waiting for the window) costs the server memory without
+// end, and the messages waiting for it hold up the whole message heap,
+// which is freed in order: with 200 bots that couldn't read fast enough
+// the ConnectionServer grew to 1.3 GB and then died of a heap overflow
+// (KNOWN_ISSUES #73). Past kClientBacklogDrop packets waiting, a client
+// gets no more unreliable messages (moves: it catches up on the next);
+// past kClientBacklogDisconnect, it is disconnected. A client in step
+// has at most its window (80) out.
+static const size_t kClientBacklogDrop = 1000;
+static const size_t kClientBacklogDisconnect = 4000;
+
+
+//======================================================================================================================
 
 Session::Session(void) :
     mService(0),
@@ -292,6 +306,14 @@ void Session::ProcessWriteThread(void)
 
     uint64 now = Anh_Utils::Clock::getSingleton()->getLocalTime();
 
+    if(mStatus == SSTAT_Connected && mCommand != SCOM_Disconnect && _clientBacklogged(kClientBacklogDisconnect))
+    {
+        LOG(WARNING) << "Session " << getId() << " (" << getAddressString() << ":" << getPortHost()
+                     << ") isn't keeping up: " << (mNewWindowPacketList.size() + mWindowPacketList.size())
+                     << " packets waiting. Disconnecting it.";
+        mCommand = SCOM_Disconnect;
+    }
+
     //only process when we are busy - we dont need to iterate through possible resends all the time
     if((!mUnreliableMessageQueue.filled())&&(!mOutgoingMessageQueue.size()) && (!mNewWindowPacketList.size()))
     {
@@ -512,6 +534,14 @@ void Session::ProcessWriteThread(void)
 
 
 //======================================================================================================================
+bool Session::_clientBacklogged(size_t limit)
+{
+    if(mServerService)
+        return false;
+    boost::recursive_mutex::scoped_lock lk(mSessionMutex);
+    return mNewWindowPacketList.size() + mWindowPacketList.size() > limit;
+}
+
 void Session::SendChannelA(Message* message)
 {
 
@@ -531,6 +561,17 @@ void Session::SendChannelA(Message* message)
 			message->setPendingDelete(true);
 			return;
 		}
+        if(_clientBacklogged(kClientBacklogDrop))	{
+            message->setPendingDelete(true);
+            return;
+        }
+        if(message->getRouted())	{
+            // Between servers: packed with the reliable ones (see
+            // SendChannelAUnreliable), still marked fastpath.
+            boost::recursive_mutex::scoped_lock lk(mSessionMutex);
+            mOutgoingMessageQueue.push(message);
+            return;
+        }
         mUnreliableMessageQueue.push(message);
 	}
     else
@@ -546,9 +587,25 @@ void Session::SendChannelAUnreliable(Message* message)
     message->mSession = this;
 
     //check whether we are disconnecting
-    if((mMessageFactory->getHeapsize() > 95.0) || (mStatus != SSTAT_Connected))
+    if((mMessageFactory->getHeapsize() > 95.0) || (mStatus != SSTAT_Connected) || _clientBacklogged(kClientBacklogDrop))
     {
         message->setPendingDelete(true);
+        return;
+    }
+
+    // Between servers (routed), unreliable messages went out one to a UDP
+    // packet, unpacked: with ~200 players every move to every player in
+    // range was a packet of its own between the zone and the
+    // ConnectionServer, more than the session sends (200 packets a pass),
+    // and the zone's message heap filled with them until it overflowed
+    // (KNOWN_ISSUES #70). They go with the reliable messages instead,
+    // packed many to a packet; the fastpath flag rides along (the routed
+    // byte 2) so the ConnectionServer still sends them to the client
+    // unreliably.
+    if(message->getRouted())
+    {
+		boost::recursive_mutex::scoped_lock lk(mSessionMutex);
+        mOutgoingMessageQueue.push(message);
         return;
     }
 
@@ -1254,6 +1311,7 @@ void Session::_processDataChannelB(Packet* packet)
 
             // Need to specify whether this is routed or not here, so we know in the app
             newMessage->setRouted(true);
+            newMessage->setFastpath(routed == 2);
 
             // Push the message on our incoming queue
             _addIncomingMessage(newMessage, priority);
@@ -1278,8 +1336,7 @@ void Session::_processDataChannelB(Packet* packet)
         Message* newMessage = mMessageFactory->EndMessage();
 
         newMessage->setRouted(true);
-
-
+        newMessage->setFastpath(routed == 2);
 
         // set our message parameters
         newMessage->setAccountId(accountId);
@@ -2344,7 +2401,7 @@ void Session::_buildOutgoingReliableRoutedPackets(Message* message)
         newPacket->addUint16(htons(mOutSequenceNext));
         newPacket->addUint8(message->getPriority());
 
-        newPacket->addUint8(message->getRouted());
+        newPacket->addUint8(message->getFastpath() ? 2 : 1);  // routed (2: and fastpath)
         newPacket->addUint8(message->getDestinationId());
         newPacket->addUint32(message->getAccountId());
         newPacket->addData(message->getData(), message->getSize());  // -2 header, -2 sequence, -2 priority/routing, -5 routing, -3 comp/crc
@@ -2745,7 +2802,7 @@ void Session::_buildRoutedMultiDataPacket()
 
 
         newPacket->addUint8(message->getPriority());
-        newPacket->addUint8(1);		//routed
+        newPacket->addUint8(message->getFastpath() ? 2 : 1);		//routed (2: and fastpath)
 
         newPacket->addUint8(message->getDestinationId());
         newPacket->addUint32(message->getAccountId());

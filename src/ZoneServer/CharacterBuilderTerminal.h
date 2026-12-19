@@ -113,6 +113,7 @@ private:
     void InitTools();
     void InitWeapons();
     void InitArmor();
+    void InitMedicine();
     void InitProfessions();
     void InitWounds();
     void InitStates();
@@ -233,6 +234,8 @@ private:
     BStringVector			mBoneArmorMenu;
     BStringVector			mCompositeArmorMenu;
     BStringVector			mUbeseArmorMenu;
+    BStringVector			mMedicineMenu;
+    std::vector<uint32>		mMedicineTypes;
 
     //4th level menus
     //Harvesters

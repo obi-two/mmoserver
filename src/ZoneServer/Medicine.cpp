@@ -294,10 +294,16 @@ bool Medicine::ConsumeUse(PlayerObject* playerObject)
 {
 
 
-    float quantity = this->getAttribute<float>("counter_uses_remaining");
+    // A pack with no (or a blank) Uses Remaining read as 0 here, went to -1,
+    // -2, ... and was never used up. It is now a single use.
+    float quantity = 0;
+    if (this->hasAttribute("counter_uses_remaining"))
+    {
+        quantity = this->getAttribute<float>("counter_uses_remaining");
+    }
     quantity--;
 
-    if(quantity)
+    if(quantity > 0)
     {
         this->setAttribute("counter_uses_remaining",boost::lexical_cast<std::string>(quantity));
         gWorldManager->getDatabase()->executeSqlAsync(0, 0, "UPDATE %s.item_attributes SET value='%f' WHERE item_id=%" PRIu64 " AND attribute_id=%u",gWorldManager->getDatabase()->galaxy(),quantity,this->getId(),AttrType_CounterUsesRemaining);

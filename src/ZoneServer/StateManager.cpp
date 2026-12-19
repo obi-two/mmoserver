@@ -192,6 +192,10 @@ void StateManager::setCurrentActionState(CreatureObject* object, CreatureState n
             }
             // Enter new State
             mActionStateMap[newState]->Enter(object);
+            // Nothing else tells the client (creatureActionStateUpdate
+            // sends nothing), so a state only showed at the next posture
+            // change.
+            gMessageLib->sendStateUpdate(object);
         }
         else
         {
@@ -252,6 +256,9 @@ void StateManager::removeActionState(CreatureObject* obj, CreatureState stateToR
         {
             // Exit old State
             obj->states.toggleActionOff(stateToRemove);
+            // Tell the client: a removed state (Diseased, Dizzy, ...) stayed
+            // on the HAM bar until the next posture change.
+            gMessageLib->sendStateUpdate(obj);
         }
         else
         {
