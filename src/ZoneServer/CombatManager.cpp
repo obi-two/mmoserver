@@ -350,6 +350,16 @@ bool CombatManager::handleAttack(CreatureObject *attacker, uint64 targetId, Obje
 {
     CreatureObject* defender = dynamic_cast<CreatureObject*>(gWorldManager->getObjectById(targetId));
 
+    // attacking ends a feigned death, and hiding (Mask Scent, Conceal)
+    if (attacker->states.checkState(CreatureState_FeignDeath))
+    {
+        gStateManager.removeActionState(attacker, CreatureState_FeignDeath);
+    }
+    if (attacker->states.checkState(CreatureState_MaskScent))
+    {
+        gStateManager.removeActionState(attacker, CreatureState_MaskScent);
+    }
+
     // get the current weapon
     Weapon* weapon = dynamic_cast<Weapon*>(attacker->getEquipManager()->getEquippedObject(CreatureEquipSlot_Hold_Left));
     if (!weapon)
@@ -537,8 +547,9 @@ CombatSide CombatManager::buildSide(CreatureObject* creature)
         side.skillMods[gSkillManager->getSkillModById(it->first).getAnsi()] = it->second;
     }
 
-    // Commando's Ranged Damage Mitigation 1-3 are abilities, not skill mods:
-    // the highest one goes to the rules as ranged_damage_mitigation.
+    // Ranged and Melee Damage Mitigation 1-3 (commando, bounty hunter,
+    // smuggler) are abilities, not skill mods: the highest of each goes to
+    // the rules as ranged_damage_mitigation / melee_damage_mitigation.
     if (side.kind == "player")
     {
         static const char* kMitigation[] = { "ranged_damage_mitigation_1", "ranged_damage_mitigation_2", "ranged_damage_mitigation_3" };
@@ -547,6 +558,15 @@ CombatSide CombatManager::buildSide(CreatureObject* creature)
             if (creature->verifyAbility(BString(kMitigation[level - 1]).getCrc()))
             {
                 side.skillMods["ranged_damage_mitigation"] = level;
+                break;
+            }
+        }
+        static const char* kMelee[] = { "melee_damage_mitigation_1", "melee_damage_mitigation_2", "melee_damage_mitigation_3" };
+        for (int level = 3; level >= 1; --level)
+        {
+            if (creature->verifyAbility(BString(kMelee[level - 1]).getCrc()))
+            {
+                side.skillMods["melee_damage_mitigation"] = level;
                 break;
             }
         }
@@ -612,6 +632,10 @@ CombatSide CombatManager::buildSide(CreatureObject* creature)
     {
         std::string key = std::string("cat_armor_effectiveness.armor_eff_") + kDamageTypes[i];
         float effectiveness = numberAttribute(creature, key.c_str(), 0);
+        // A special protection replaces the effectiveness for its type, as the
+        // examine window lists it apart (the canyon krayt dragon's cold).
+        std::string special = std::string("cat_armor_special_protection.armor_eff_") + kDamageTypes[i];
+        effectiveness = numberAttribute(creature, special.c_str(), effectiveness);
         if (effectiveness != 0)
         {
             side.armor[kDamageTypes[i]] = effectiveness;
@@ -688,6 +712,30 @@ bool isGodPlayer(CreatureObject* creature)
 
 void CombatManager::logHit(CreatureObject* defender, const CombatOutcome& outcome)
 {
+    // "+Body Hit+" over the target, by the pool hit (a 2003-05 screenshot,
+    // swgemu.tafirehawk.com/ScreenShots/screenShot0028silverth). The string
+    // ids are UNVERIFIED against the client's combat_effects.stf: check with
+    // tools/client/stf.py; rules.HIT_FLY_TEXT = 0 turns it off.
+    float flyText = 1;
+    mRules.constant("HIT_FLY_TEXT", flyText);
+    if (flyText != 0 && outcome.damage > 0)
+    {
+        // The client's combat_effects ids: hit_body, hit_head, hit_larm,
+        // hit_rarm, hit_lleg, hit_rleg. A hit on a player names its part
+        // (outcome.location); otherwise the pool: action a leg, mind the head.
+        const std::string& at = outcome.location;
+        const bool right = (gRandom->getRand() % 2) != 0;
+        const char* text = "hit_body";
+        if (at == "head" || (at.empty() && outcome.pool == "mind"))
+            text = "hit_head";
+        else if (at == "bicep_l" || at == "bracer_l")
+            text = "hit_larm";
+        else if (at == "bicep_r" || at == "bracer_r")
+            text = "hit_rarm";
+        else if (at == "legs" || at == "feet" || (at.empty() && outcome.pool == "action"))
+            text = right ? "hit_rleg" : "hit_lleg";
+        gMessageLib->sendFlyText(defender, "combat_effects", text, 255, 0, 0);
+    }
     if (!outcome.location.empty())
     {
         LOG(INFO) << "Combat hit " << defender->getId() << " " << outcome.location << " for "
@@ -1836,6 +1884,62 @@ void CombatManager::_applyEffects(CreatureObject* defender, const CombatOutcome&
 			mTimedStates.push_back(timed);
 		}
 	}
+}
+
+void CombatManager::timeState(CreatureObject* creature, CreatureState state, float seconds)
+{
+	gStateManager.setCurrentActionState(creature, state);
+	uint64 expires = Anh_Utils::Clock::getSingleton()->getLocalTime() + static_cast<uint64>(seconds * 1000.0f);
+	for (size_t j = 0; j < mTimedStates.size(); ++j)
+	{
+		if (mTimedStates[j].creatureId == creature->getId() && mTimedStates[j].state == static_cast<uint64>(state))
+		{
+			mTimedStates[j].expires = expires;
+			return;
+		}
+	}
+	TimedState timed = { creature->getId(), static_cast<uint64>(state), expires };
+	mTimedStates.push_back(timed);
+}
+
+bool CombatManager::hideFromCreatures(PlayerObject* user, CreatureObject* hidden, int32 skillPoints)
+{
+	if (hidden->states.checkState(CreatureState_Combat))
+	{
+		gMessageLib->SendSystemMessage(L"You cannot hide from creatures in combat.", user);
+		return false;
+	}
+	float base = 60, perPoint = 3;
+	mRules.constant("HIDE_SECONDS", base);
+	mRules.constant("HIDE_SECONDS_PER_POINT", perPoint);
+	float seconds = base + perPoint * static_cast<float>(std::max(0, skillPoints));
+	timeState(hidden, CreatureState_MaskScent, seconds);
+	LOG(INFO) << "Hidden from creatures: " << hidden->getId() << " by " << user->getId() << " for " << seconds << " s";
+	return true;
+}
+
+int CombatManager::rescue(PlayerObject* rescuer, CreatureObject* ally, int32 skillPoints)
+{
+	float base = 50;
+	mRules.constant("RESCUE_CHANCE", base);
+	int32 chance = std::min(95, static_cast<int32>(base) + std::max(0, skillPoints));
+	int turned = 0;
+	ObjectIDList defenders = *ally->getDefenders();
+	for (ObjectIDList::iterator it = defenders.begin(); it != defenders.end(); ++it)
+	{
+		AttackableCreature* creature = dynamic_cast<AttackableCreature*>(gWorldManager->getObjectById(*it));
+		if (!creature || creature->isDead() || creature->isIncapacitated() || creature->getTargetId() != ally->getId())
+		{
+			continue;
+		}
+		if (static_cast<int32>(gRandom->getRand() % 100) < chance)
+		{
+			creature->taunt(rescuer->getId());
+			++turned;
+		}
+	}
+	LOG(INFO) << "Rescue of " << ally->getId() << " by " << rescuer->getId() << ": " << turned << " turned (" << chance << "%)";
+	return turned;
 }
 
 void CombatManager::_timeStandUp(CreatureObject* creature, uint64 when)

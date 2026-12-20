@@ -114,6 +114,7 @@ rules.WEAPON_MODS = {
   heavy_particle_beam = "heavy_particle_beam",
   heavy_acid_beam = "heavy_acid_beam",
   heavy_lightning_beam = "heavy_lightning_beam",
+  rifle_lightning = "heavy_rifle_lightning",
 }
 rules.RANGED_DEFENSE_MODS = { "ranged_defense" }
 rules.MELEE_DEFENSE_MODS = { "melee_defense" }
@@ -151,6 +152,13 @@ rules.ARMOR_PIERCE_PENALTY = 0.5
 -- Where a default attack lands. The guide shows damage on one pool or
 -- more (p. 85) but not how often each; reconstructed.
 rules.POOL_WEIGHTS = { { "health", 50 }, { "action", 30 }, { "mind", 20 } }
+
+-- A hit shows where it landed over the target ("+Body Hit+", a 2003-05
+-- screenshot: swgemu.tafirehawk.com/ScreenShots/screenShot0028silverth):
+-- the part hit on a player, else body for health, a leg for action, head
+-- for mind. 0 turns it off. Client ids (combat_effects.stf, checked on the
+-- VM): hit_body, hit_head, hit_larm, hit_rarm, hit_lleg, hit_rleg.
+rules.HIT_FLY_TEXT = 1
 
 -- Players' worn armour --------------------------------------------------------
 
@@ -229,6 +237,9 @@ rules.WORN_ARMOR_RATING = 1
 -- highest as ranged_damage_mitigation): the % taken off damage from a
 -- ranged weapon, after armour. ESTIMATES, 2026-12-13; no source at hand.
 rules.RANGED_MITIGATION = { [1] = 10, [2] = 20, [3] = 30 }
+-- Melee Damage Mitigation 1-3 (smuggler...), the same for melee hits.
+-- ESTIMATES, 2026-12-14.
+rules.MELEE_MITIGATION = { [1] = 10, [2] = 20, [3] = 30 }
 
 -- A thrown grenade also hits everyone this close to its target (metres).
 -- ESTIMATE, 2026-12-13.
@@ -242,7 +253,24 @@ rules.SPECIAL_WEAPONS = {
   fireacidsingle2 = { rifle_acid_beam = true },
   fireacidcone1 = { rifle_acid_beam = true },
   fireacidcone2 = { rifle_acid_beam = true },
+  firelightningsingle1 = { rifle_lightning = true },
+  firelightningsingle2 = { rifle_lightning = true },
+  firelightningcone1 = { rifle_lightning = true },
+  firelightningcone2 = { rifle_lightning = true },
 }
+
+-- Specials that make the target bleed even without a wound (Bounty
+-- Hunter's Bleeding Shot): the bleed per tick as a fraction of the hit's
+-- damage, at least 1. ESTIMATE, 2026-12-14.
+rules.SPECIAL_BLEEDS = { bleedingshot = 0.1 }
+
+-- Hiding from creatures (scout's Mask Scent, ranger's Conceal): seconds it
+-- lasts, plus seconds per point of mask_scent / camouflage. Rescue (ranger):
+-- the % chance each creature on the ally turns on the ranger, plus 1 per
+-- point of rescue. ESTIMATES, 2026-12-14.
+rules.HIDE_SECONDS = 60
+rules.HIDE_SECONDS_PER_POINT = 3
+rules.RESCUE_CHANCE = 50
 
 -- Specials -------------------------------------------------------------------
 
@@ -528,6 +556,10 @@ function rules.accuracy(a)
     total = total + sumMods(attacker, rules.ACCURACY_MODS[weapon.group])
     total = total + sumMods(attacker, rules.weaponMods(weapon, "_accuracy"))
   end
+  -- The ranger's and scout's creature_hit_bonus, against creatures only.
+  if defender.kind == "creature" then
+    total = total + sumMods(attacker, { "creature_hit_bonus" })
+  end
   total = total + (rules.ATTACKER_POSTURE[attacker.posture or "standing"] or 0)
   local ranged = rules.isRanged(weapon)
   local byPosture = ranged and rules.DEFENDER_POSTURE_RANGED or rules.DEFENDER_POSTURE_MELEE
@@ -696,6 +728,9 @@ function rules.damage(a, roll, location)
   if rules.isRanged(weapon) then
     local level = sumMods(a.defender, { "ranged_damage_mitigation" })
     damage = damage * (1 - (rules.RANGED_MITIGATION[level] or 0) / 100)
+  else
+    local level = sumMods(a.defender, { "melee_damage_mitigation" })
+    damage = damage * (1 - (rules.MELEE_MITIGATION[level] or 0) / 100)
   end
   damage = math.floor(damage + 0.5)
   if damage < 1 then damage = 1 end
@@ -866,7 +901,7 @@ function rules.attack(a)
     result.damage = rules.damage(a, damageRoll, result.location)
     result.effects = rules.effects(a, math.random)
     result.wound = rules.wound(a, result.damage, math.random())
-    result.bleed, result.bleed_interval, result.bleed_duration = rules.bleed(a, result.pool, result.wound)
+    result.bleed, result.bleed_interval, result.bleed_duration = rules.bleed(a, result.pool, result.wound, result.damage)
     result.fatigue = rules.FATIGUE_PER_HIT * rules.FATIGUE_MODIFIER
   else
     result.damage = 0
@@ -915,7 +950,11 @@ end
 
 -- The bleeding a wound causes: what the pool loses per tick, the seconds
 -- between ticks and how long it lasts. No wound, no bleeding.
-function rules.bleed(a, pool, wound)
+function rules.bleed(a, pool, wound, damage)
+  local forced = rules.SPECIAL_BLEEDS[(a and a.command) or ""]
+  if forced and damage and damage > 0 and (not wound or wound <= 0) then
+    return math.max(1, math.floor(damage * forced)), rules.BLEED_INTERVAL, rules.BLEED_DURATION
+  end
   if not wound or wound <= 0 then
     return 0, 0, 0
   end
@@ -927,10 +966,16 @@ end
 -- A corpse yields the creature table's quantity of the meat, hide or bone
 -- picked (both guides' tables; mmoserverdb/reference/). Each point of the
 -- scout's creature_harvesting skill mod adds HARVEST_PER_POINT of it (Novice
--- Scout has 15); a harvest earns HARVEST_XP_PER_UNIT scout XP per unit.
--- Neither is in the guides at hand: reconstructed.
+-- Scout has 15); a harvest earns HARVEST_XP_PER_UNIT scout XP per unit, at
+-- most HARVEST_XP_MAX. The skill rate is reconstructed. The XP: in 2003-05
+-- screenshots (swgemu.tafirehawk.com/ScreenShots/, 0125 and 0126) a krayt
+-- corpse gave 2000 Scouting XP for 348 units of meat and for 400 of bone,
+-- so a big harvest is capped at 2000; 6 per unit is the smallest rate that
+-- reaches the cap for both. The rate is still a guess until a small
+-- creature's harvest turns up.
 rules.HARVEST_PER_POINT = 0.01
-rules.HARVEST_XP_PER_UNIT = 1
+rules.HARVEST_XP_PER_UNIT = 6
+rules.HARVEST_XP_MAX = 2000
 
 -- How many units a harvest of a table quantity gives, and the scout XP.
 function rules.harvest(quantity, skill)
@@ -939,7 +984,26 @@ function rules.harvest(quantity, skill)
   end
   local amount = math.floor(quantity * (1 + (skill or 0) * rules.HARVEST_PER_POINT))
   amount = math.max(1, amount)
-  return amount, amount * rules.HARVEST_XP_PER_UNIT
+  return amount, math.min(amount * rules.HARVEST_XP_PER_UNIT, rules.HARVEST_XP_MAX)
+end
+
+-- Credits on a corpse ---------------------------------------------------------
+
+-- Each corpse carries between CREDITS_PER_LEVEL_MIN and CREDITS_PER_LEVEL_MAX
+-- credits per level of the creature (at least level 1). From Jawa corpses in
+-- a 2003-05 screenshot (swgemu.tafirehawk.com/ScreenShots/, 0131): a Jawa
+-- (level 6) 26 and 41, a Jawa healer (level 10) 94, a Jawa warlord (level 8)
+-- 166. The range is the narrowest that holds all four; reconstructed, to
+-- tune as more drops are found.
+rules.CREDITS_PER_LEVEL_MIN = 4
+rules.CREDITS_PER_LEVEL_MAX = 21
+
+-- Credits for a creature of this level; roll in [0, 1).
+function rules.credits(level, roll)
+  level = math.max(1, level or 1)
+  local min = level * rules.CREDITS_PER_LEVEL_MIN
+  local max = level * rules.CREDITS_PER_LEVEL_MAX
+  return math.floor(min + (max - min) * (roll or 0) + 0.5)
 end
 
 -- A self buff (Berserk, Center of Being) for a.attacker holding a.weapon:

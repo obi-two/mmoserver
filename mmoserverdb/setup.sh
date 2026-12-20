@@ -29,6 +29,13 @@ Commands:
                           to mmoserverdb/local.cfg and every build's
                           bin/config/general.cfg
   add-account NAME        Create a game account; asks for the password
+  add-bots COUNT [--first N] [--prefix NAME] [--city CITY]
+                          Accounts and characters for the stress-test bots
+                          (tools/stressbot): NAME001, NAME002, ... (default
+                          stressbot), one character each at CITY (default
+                          mos_eisley); asks for one password for them all
+  remove-bots COUNT [--first N] [--prefix NAME]
+                          Delete those bots' characters and ban their accounts
   set-address ADDR        Change the address game clients use to reach this
                           server (same as --public-address at install)
   apply-config DIR        Copy the settings in local.cfg into DIR/general.cfg
@@ -286,6 +293,40 @@ EOF
 
 # --- add-account --------------------------------------------------------------
 
+# The SQL value to store for a password: an Argon2id hash from the newest
+# LoginServer build, or SHA-1 (replaced at the first login) without one.
+password_sql_value() {
+    local password=$1
+    # An Argon2id hash from the LoginServer (LoginServer --hash-password). It
+    # is made of letters, digits and $,=+/ only, so it is safe in the SQL.
+    # The newest build's; none at all is fine (an unmatched glob stays as is).
+    local login_server="" candidate stored=""
+    for candidate in "$project_dir"/build/*/bin/LoginServer; do
+        if [[ -x $candidate && ( -z $login_server || $candidate -nt $login_server ) ]]; then
+            login_server=$candidate
+        fi
+    done
+    if [[ -n $login_server ]]; then
+        # A LoginServer older than --hash-password would start up instead:
+        # the timeout stops it, and its output is not a hash.
+        stored=$(printf '%s\n' "$password" | timeout 30 "$login_server" --hash-password 2>/dev/null) || stored=""
+        [[ $stored =~ ^\$argon2id\$[A-Za-z0-9\$,=+/]+$ ]] || stored=""
+    fi
+
+    if [[ -n $stored ]]; then
+        printf "%s" "'$stored'"
+    else
+        # No LoginServer built: the old SHA-1 form, which the LoginServer
+        # replaces with an Argon2id hash at the account's first login. The
+        # password is hex-encoded so no character in it can break the SQL.
+        echo "note: no LoginServer build that hashes passwords; the password is stored as SHA-1 until the first login" >&2
+        local hex
+        hex=$(printf '%s' "$password" | od -An -v -tx1 | tr -d ' \n')
+        printf "%s" "SHA1(UNHEX('$hex'))"
+    fi
+}
+
+
 add_account() {
     [[ $# -eq 1 ]] || die "usage: $(basename "$0") add-account NAME"
     local name=$1
@@ -305,34 +346,8 @@ add_account() {
     fi
     [[ ${#password} -ge 8 ]] || die "use a password of at least 8 characters"
 
-    # An Argon2id hash from the LoginServer (LoginServer --hash-password). It
-    # is made of letters, digits and $,=+/ only, so it is safe in the SQL.
-    # The newest build's; none at all is fine (an unmatched glob stays as is).
-    local login_server="" candidate stored=""
-    for candidate in "$project_dir"/build/*/bin/LoginServer; do
-        if [[ -x $candidate && ( -z $login_server || $candidate -nt $login_server ) ]]; then
-            login_server=$candidate
-        fi
-    done
-    if [[ -n $login_server ]]; then
-        # A LoginServer older than --hash-password would start up instead:
-        # the timeout stops it, and its output is not a hash.
-        stored=$(printf '%s\n' "$password" | timeout 30 "$login_server" --hash-password 2>/dev/null) || stored=""
-        [[ $stored =~ ^\$argon2id\$[A-Za-z0-9\$,=+/]+$ ]] || stored=""
-    fi
-
     local value
-    if [[ -n $stored ]]; then
-        value="'$stored'"
-    else
-        # No LoginServer built: the old SHA-1 form, which the LoginServer
-        # replaces with an Argon2id hash at the account's first login. The
-        # password is hex-encoded so no character in it can break the SQL.
-        echo "note: no LoginServer build that hashes passwords; the password is stored as SHA-1 until the first login" >&2
-        local hex
-        hex=$(printf '%s' "$password" | od -An -v -tx1 | tr -d ' \n')
-        value="SHA1(UNHEX('$hex'))"
-    fi
+    value=$(password_sql_value "$password")
 
     sql -e "INSERT INTO swganh.account
                 (account_username, account_password, account_email, account_active)
@@ -340,6 +355,150 @@ add_account() {
             UPDATE swganh.account SET account_station_id = 100000000 + account_id
             WHERE account_username = '$name';"
     echo "Account '$name' created."
+}
+
+# --- add-bots / remove-bots ---------------------------------------------------
+
+# Letters for bot number N (character names may hold letters only): 1 -> aab.
+bot_letters() {
+    local n=$1 letters="" i
+    for i in 1 2 3; do
+        letters=$(printf "\\$(printf '%03o' $((97 + n % 26)))")$letters
+        n=$((n / 26))
+    done
+    printf '%s' "$letters"
+}
+
+bot_options() {
+    bot_count=0 bot_first=1 bot_prefix=stressbot bot_city=mos_eisley
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --first) bot_first=${2:-}; shift ;;
+            --prefix) bot_prefix=${2:-}; shift ;;
+            --city) bot_city=${2:-}; shift ;;
+            -*) die "unknown option '$1'" ;;
+            *) bot_count=$1 ;;
+        esac
+        shift
+    done
+    [[ $bot_count =~ ^[0-9]+$ && $bot_count -ge 1 && $bot_count -le 5000 ]] || die "give the number of bots (1-5000)"
+    [[ $bot_first =~ ^[0-9]+$ && $bot_first -ge 1 ]] || die "--first takes a number from 1"
+    [[ $bot_prefix =~ ^[a-z]{3,12}$ ]] || die "--prefix takes 3-12 lowercase letters"
+    [[ $bot_city =~ ^[a-z_]+$ ]] || die "invalid --city '$bot_city'"
+}
+
+# Accounts and characters for the stress-test bots (tools/stressbot): one
+# account each (PREFIX001, PREFIX002, ...), all with the same password, and
+# one character each at a starting city. Safe to run again: it only adds what
+# is missing, and sets every bot account's password to the one given.
+add_bots() {
+    bot_options "$@"
+    check_connection
+    [[ -n $(sql -N -e "SELECT 1 FROM swganh.starting_location WHERE location = '$bot_city'") ]] ||
+        die "no starting location '$bot_city' (see the swganh.starting_location table)"
+
+    local password confirm
+    if [[ -t 0 ]]; then
+        read -r -s -p "Password for the bot accounts: " password; echo
+        read -r -s -p "Repeat password: " confirm; echo
+        [[ $password == "$confirm" ]] || die "passwords do not match"
+    else
+        IFS= read -r password
+    fi
+    [[ ${#password} -ge 8 ]] || die "use a password of at least 8 characters"
+    local value
+    value=$(password_sql_value "$password")
+
+    local last=$((bot_first + bot_count - 1)) i name accounts=""
+    for ((i = bot_first; i <= last; i++)); do
+        name=$(printf '%s%03d' "$bot_prefix" "$i")
+        accounts+="${accounts:+,}'$name'"
+        sql -e "INSERT INTO swganh.account
+                    (account_username, account_password, account_email, account_active)
+                SELECT '$name', $value, '', 1 FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM swganh.account WHERE account_username = '$name');"
+    done
+    sql -e "UPDATE swganh.account
+            SET account_password = $value, account_banned = 0, account_active = 1,
+                account_station_id = IF(account_station_id = 0, 100000000 + account_id, account_station_id)
+            WHERE account_username IN ($accounts);"
+
+    # One character for each bot account that has none (deleted ones don't
+    # count). Professions take turns; all human, default looks.
+    local professions=(crafting_artisan combat_brawler combat_marksman science_medic outdoors_scout social_entertainer)
+    local appearance zeros=""
+    for ((i = 0; i < 115; i++)); do zeros+="0, "; done
+    local cap=${bot_prefix^} made=0 failed=0 attempt first_name model result
+    local -a missing
+    mapfile -t missing < <(sql -N -e "
+        SELECT a.account_username FROM swganh.account a
+        WHERE a.account_username IN ($accounts)
+          AND NOT EXISTS (SELECT 1 FROM swganh.characters c WHERE c.account_id = a.account_id AND c.archived = 0)
+        ORDER BY a.account_username;")
+    for name in "${missing[@]}"; do
+        i=$((10#${name#"$bot_prefix"}))
+        model=object/creature/player/human_$( ((i % 2)) && echo male || echo female ).iff
+        for attempt in 1 2; do
+            first_name=$cap$(bot_letters "$i")
+            # A name taken by an earlier, deleted bot: add random letters.
+            [[ $attempt -eq 2 ]] && first_name+=$(bot_letters $((RANDOM)))
+            result=$(sql -N -e "CALL swganh.sp_CharacterCreate(
+                (SELECT account_id FROM swganh.account WHERE account_username = '$name'), 2,
+                '$first_name', NULL, '${professions[i % ${#professions[@]}]}', '$bot_city', 1.0, NULL,
+                $zeros NULL, 0, 0, '$model');" 2>&1 | tail -n 1)
+            [[ $result =~ ^[0-9]+$ && $result -ge 8589934592 ]] && break
+        done
+        if [[ $result =~ ^[0-9]+$ && $result -ge 8589934592 ]]; then
+            made=$((made + 1))
+        else
+            failed=$((failed + 1))
+            echo "warning: no character for $name (sp_CharacterCreate returned: $result)" >&2
+        fi
+    done
+
+    # Give every bot character some body shape. With no customization at all
+    # the zone sends the game client a cut-off customization string (its
+    # element count, 0, ends the C string), and the client never shows the
+    # character: other players couldn't see the bots. Muscle (04) and weight
+    # (05) are 0-255 sliders, so any value in between is valid.
+    sql -e "UPDATE swganh.character_appearance ca
+              JOIN swganh.characters c ON c.id = ca.character_id
+              JOIN swganh.account a ON a.account_id = c.account_id
+            SET ca.\`04FF\` = 20 + FLOOR(RAND() * 200), ca.\`05FF\` = 20 + FLOOR(RAND() * 200)
+            WHERE a.account_username IN ($accounts)
+              AND IFNULL(ca.\`04FF\`, 0) = 0 AND IFNULL(ca.\`05FF\`, 0) = 0;"
+
+    # Bots made before this fix were stored with the shared_ template path.
+    # The game client's own characters use the plain path (the zone adds
+    # shared_ itself), so shared_shared_human_male.iff meant nothing to the
+    # client and it drew nothing.
+    sql -e "UPDATE swganh.character_appearance ca
+              JOIN swganh.characters c ON c.id = ca.character_id
+              JOIN swganh.account a ON a.account_id = c.account_id
+            SET ca.base_model_string = REPLACE(ca.base_model_string, '/shared_', '/')
+            WHERE a.account_username IN ($accounts)
+              AND ca.base_model_string LIKE 'object/creature/player/shared\\_%';"
+
+    echo "Bot accounts $(printf '%s%03d' "$bot_prefix" "$bot_first")..$(printf '%s%03d' "$bot_prefix" "$last") ready;" \
+         "$made character(s) created at $bot_city${failed:+, $failed failed}."
+    echo "Run them with: python3 tools/stressbot/stressbot.py --count $bot_count --first $bot_first --prefix $bot_prefix"
+    [[ $failed -eq 0 ]]
+}
+
+# Deletes the bots' characters (archived, as the client's delete does) and
+# bans their accounts so they can't log in. add-bots brings them back.
+remove_bots() {
+    bot_options "$@"
+    check_connection
+    local last=$((bot_first + bot_count - 1)) i accounts=""
+    for ((i = bot_first; i <= last; i++)); do
+        accounts+="${accounts:+,}'$(printf '%s%03d' "$bot_prefix" "$i")'"
+    done
+    sql -e "UPDATE swganh.characters SET archived = 1, deletiondate = NOW() + INTERVAL 90 DAY
+            WHERE archived = 0 AND account_id IN
+                (SELECT account_id FROM swganh.account WHERE account_username IN ($accounts));
+            UPDATE swganh.account SET account_banned = 1 WHERE account_username IN ($accounts);"
+    echo "Bot characters deleted and accounts banned."
 }
 
 # --- allow-host / deny-host ---------------------------------------------------
@@ -500,6 +659,8 @@ shift
 case "$command" in
     install) install "$@" ;;
     add-account) add_account "$@" ;;
+    add-bots) add_bots "$@" ;;
+    remove-bots) remove_bots "$@" ;;
     set-address)
         [[ $# -eq 1 ]] || die "usage: $(basename "$0") set-address ADDR"
         check_address "$1"

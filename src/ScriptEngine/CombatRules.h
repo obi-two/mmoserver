@@ -202,6 +202,8 @@ public:
     // A scout's harvest of a creature table quantity with the given
     // creature_harvesting skill mod: units and scout XP.
     bool            harvest(int quantity, int skill, int& amount, int& xp);
+    // Credits on the corpse of a creature of this level; roll in [0, 1).
+    bool            credits(int level, float roll, int& credits);
     // The fields of the WeaponRanges message: layout ("i" int32, "f" float
     // per field) and values. False if no rules, the script returns nothing
     // (send nothing then) or the layout is not valid.

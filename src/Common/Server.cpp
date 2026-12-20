@@ -44,7 +44,11 @@ BaseServer::BaseServer()
     ("PublicBindAddress", boost::program_options::value<std::string>()->default_value("0.0.0.0"), "Network listen address of the services game clients use: login, connection, ping. 0.0.0.0 is every interface.")
     ("BindPort", boost::program_options::value<uint16_t>(), "Port the server listens for messages on.")
     ("ServiceMessageHeap", boost::program_options::value<uint32_t>()->default_value(8192), "")
-    ("GlobalMessageHeap", boost::program_options::value<uint32_t>()->default_value(8192), "")
+    // KB. The game messages a server builds wait here until they are sent.
+    // With 250 bots on Tatooine the zone kept ~27 MB of them waiting and
+    // peaked at 47 MB when they all left at once; 16 MB (general.cfg's old
+    // value) overflowed and the zone died (KNOWN_ISSUES #70).
+    ("GlobalMessageHeap", boost::program_options::value<uint32_t>()->default_value(65536), "Size of the game message heap, in KB.")
     ("DBServer", boost::program_options::value<std::string>()->default_value("localhost"), "Address of the MySQL Server.")
     ("DBPort", boost::program_options::value<uint16_t>()->default_value(3306), "Port of the MySQL Server.")
     ("DBName", boost::program_options::value<std::string>()->default_value("swganh"), "Name of the MySQL database schema.")

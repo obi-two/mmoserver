@@ -576,6 +576,19 @@ bool CombatRules::harvest(int quantity, int skill, int& amount, int& xp)
     return true;
 }
 
+bool CombatRules::credits(int level, float roll, int& credits)
+{
+    lua_pushnumber(mState, level);
+    lua_pushnumber(mState, roll);
+    if (!_call("credits", 2, 1))
+    {
+        return false;
+    }
+    credits = static_cast<int>(lua_tonumber(mState, -1));
+    lua_pop(mState, 1);
+    return true;
+}
+
 bool CombatRules::incapWindow(int& seconds)
 {
     if (!_call("incapWindow", 0, 1))

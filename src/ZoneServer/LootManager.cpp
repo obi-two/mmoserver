@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include <memory>
 
 #include "AttackableCreature.h"
+#include "CombatManager.h"
 #include "Inventory.h"
 #include "NonPersistentItemFactory.h"
 #include "WorldManager.h"
@@ -162,6 +163,14 @@ void LootManager::dropLoot(AttackableCreature* creature)
     {
         return;
     }
+    // Credits by the creature's level (rules.credits; Jawa drops in a 2003-05
+    // screenshot). Without the rules, the factory's 10-34 stay.
+    int credits = 0;
+    if (gCombatManager && gCombatManager->rules().credits(creature->getCL(), roll(), credits) && credits > 0)
+    {
+        inventory->setCredits(credits);
+    }
+
     // "Capped the max number of components that can be found off a single
     // creature in loot at 10" (patch notes, 2003).
     uint32 dropped = 0;

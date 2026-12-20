@@ -29,6 +29,15 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include "ObjectControllerOpcodes.h"
 #include "ObjectControllerCommandMap.h"
 #include "MessageLib/MessageLib.h"
+#include "CombatManager.h"
+#include "PlayerObject.h"
+#include "SkillEnums.h"
+#include "StateManager.h"
+#include "WorldManager.h"
+#include "Utils/rand.h"
+#include "Utils/logger.h"
+
+#include <algorithm>
 
 #include "DatabaseManager/Database.h"
 #include "DatabaseManager/DataBinding.h"
@@ -43,8 +52,37 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 // feigndeath
 //
 
+// In combat, the smuggler drops as if dead: a roll against the feign_death
+// skill mod (Smuggler Combat I gives 45). It works: the creatures fighting
+// them lose interest (AttackableCreature skips the feigning) and they lie
+// prone until they stand or kneel. It fails: they stay up, the creatures
+// keep at them.
+
 void ObjectController::_handleFeignDeath(uint64 targetId,Message* message,ObjectControllerCmdProperties* cmdProperties)
 {
+    PlayerObject* player = dynamic_cast<PlayerObject*>(mObject);
+    if (!player || player->isDead() || player->isIncapacitated())
+    {
+        return;
+    }
+    if (!player->states.checkState(CreatureState_Combat))
+    {
+        gMessageLib->SendSystemMessage(L"You can only feign death in combat.", player);
+        return;
+    }
+    int32 chance = player->getSkillModValue(SMod_feign_death);
+    chance = std::max(0, std::min(95, chance));
+    int32 roll = static_cast<int32>(gRandom->getRand() % 100);
+    if (roll >= chance)
+    {
+        gMessageLib->SendSystemMessage(L"Your attempt to feign death fails.", player);
+        LOG(INFO) << "Feign death by " << player->getId() << " failed (" << roll << " vs " << chance << ")";
+        return;
+    }
+    gStateManager.setCurrentPostureState(player, CreaturePosture_Prone);
+    gStateManager.setCurrentActionState(player, CreatureState_FeignDeath);
+    gMessageLib->SendSystemMessage(L"You feign death.", player);
+    LOG(INFO) << "Feign death by " << player->getId() << " worked (" << roll << " vs " << chance << ")";
 }
 
 //=============================================================================================================================

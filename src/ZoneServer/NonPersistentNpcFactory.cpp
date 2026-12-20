@@ -623,8 +623,7 @@ NPCObject* NonPersistentNpcFactory::createNonPersistentNpc(DatabaseResult* resul
             // attackableNpc->equipSecondaryWeapon();
         }
 
-// Should be handle by "loot manager"
-        // Let's put some credits in the inventory.
+        // A fallback: LootManager::dropLoot sets the credits by level at death.
         npcInventory->setCredits((gRandom->getRand()%25) + 10);
     }
     else

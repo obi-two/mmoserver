@@ -13,6 +13,131 @@ with a client), or **fixed**.
 
 ## Connection and stability
 
+### 74. The ConnectionServer leaked ~56 MB an hour under load — fixed
+
+Dec 18 2026, John's release build, 250 bots for 4 hours: no crashes,
+drops or errors, but the ConnectionServer's memory climbed steadily from
+589 MB to 795 MB (~56 MB an hour) with traffic flat; this is most likely
+what #73's 1.3 GB was. Cause: CompCryptor set zlib up for every packet
+and freed its state only when (de)compression produced output. A received
+packet is decompressed if its data starts with 'x' (zlib's header byte),
+and an uncompressed one whose sequence number is 0x78xx does too (about 1
+in 256 on a busy server link), so each of those leaked ~7 KB. Fixed:
+CompCryptor keeps one deflate and one inflate stream and resets them per
+packet (same output, and no ~270 KB set-up per compressed packet), and the
+read thread only decompresses a packet whose compression flag byte says it
+is compressed. 200 bots locally, release: memory flat (was ~30 MB an hour
+here), ConnectionServer CPU 39% -> 31%. Freeing the state without reusing
+the streams stopped the leak but doubled the CPU (the leaked blocks had
+kept malloc from handing memory back to the system after every packet).
+
+### 73. The ConnectionServer's message heap overflowed when 200 bots logged back in — eased
+
+Dec 18 2026, John's debug build, 200 bots (stressbot) for 8 hours: the
+zone held (#70 fixed), but the ConnectionServer's memory grew from 185 MB
+to 1.3 GB over the day, starting when the machine began dropping ~6,000
+UDP packets a second (not on the servers' sockets: most likely the bots',
+one Python process can't read the ~55,000 messages a second it now gets).
+After the bots were stopped and 193 started again within two minutes, its
+server heap (messages from the zone, `ServerServiceMessageHeap`, 50 MB)
+went from 15% to 100% in 40 seconds and it died of the overflow assert.
+The heap is freed in order, so messages waiting for clients that are
+behind hold up everything after them. Not reproduced in a release build
+(the same restart rush peaked at 18%). Changes: the ConnectionServer's
+service heaps are 200 MB; a game client with more than 1,000 packets
+waiting gets no unreliable messages (moves) and one with more than 4,000
+is disconnected (Session). The 1.3 GB was most likely #74's leak.
+
+### 72. The servers dropped incoming packets past ~15,000 a second — fixed
+
+Each socket's read thread slept after every packet it read (10 µs asked,
+~60 µs in practice), so a socket could take in only about 15,000 packets
+a second. At ~140 bots the ConnectionServer fell behind: its UDP receive
+buffer stayed full and the kernel threw away millions of packets
+(serverstats.py: drops 783,000 in two minutes at 150 bots), clients'
+sessions timed out, logins got stuck, and the zone's link to the
+ConnectionServer lost packets (the "Out-Of-order packet" lines of #69).
+John saw combat stop responding at 139 bots, and the zone dying of #70.
+Fixed in SocketReadThread: no sleep after a packet (select already waits
+when there is nothing to read). The same 150 bots: 0 drops, 0
+out-of-order, every login through.
+
+### 71. A character's customization string is cut off at a 0 byte — open
+
+Found with the stress-test bots, Dec 2026: the bots, made with no
+customization, were invisible to players. `CreatureObject::buildCustomization`
+builds the string in a C buffer and stores it with `setCustomizationStr(char*)`,
+so it ends at the first 0 byte: with no customization the element count is 0
+and the client got just `01`, and never made the character. The same would
+cut off a real character's string wherever a value's byte is 0 (a value of
+255 is written `ff 00`). `setup.sh add-bots` now gives bots some body shape;
+the server side is still to fix (the string needs its length, or the
+client's escaping of 0 bytes).
+
+### 70. Tatooine died when its message heap filled during a login rush — fixed
+
+Found with the stress-test bots (`tools/stressbot`), Dec 2026: 100 bots
+logged out at once, then 300 started logging in at 10 a second. After 18
+were in, the zone's `MessageFactory Heap at` warnings climbed from 80 to
+99.6% in under half a second and the zone stopped (nothing in its log
+after "Garbage Collection found a new stuck message"). Every player who
+arrives in a crowd costs about 1% of the 16 MB heap (`GlobalMessageHeap`
+in general.cfg) until the ConnectionServer has taken the messages, and the
+heap is only freed in order, so one slow message holds up the rest. In a
+release build the "Message heap overflow" assert is compiled out. To look
+at: what the heap holds at that point, a larger `GlobalMessageHeap`, and
+refusing logins instead of overflowing.
+
+Dec 17 2026: John's debug zone died the same way at 133 bots in combat
+(assert in `_adjustHeapStartBounds` from `sendCreateObjectByCRC` while a
+new player was sent the crowd). Much of it was #72 (the ConnectionServer
+dropping packets, so the zone's messages waited for resends). With #72
+fixed, 250 bots still killed the zone when they all logged out at once:
+it keeps ~27 MB of messages waiting with 250 players and peaked at 47 MB.
+`GlobalMessageHeap` is now 65536 (64 MB) in general.cfg and by default;
+250 bots including the mass logout then ran clean (peak 74%).
+
+Dec 18: John's debug zone still died overnight with 200 bots, two minutes
+in, in `_sendToInRangeUnreliable` (moves to everyone in range). Cause: the
+zone sent each unreliable message to the ConnectionServer in a UDP packet
+of its own (routed unreliables were never packed), and a session sends at
+most 200 of those a pass, so with 200 movers the moves piled up in the
+heap. Session now sends routed unreliables with the reliable messages,
+packed many to a packet (routed byte 2 = fastpath, so the ConnectionServer
+still sends them to clients unreliably), and movement updates are skipped
+once the heap is 90% full. 250 bots in a release build: messages waiting
+in the zone's heap went from ~27 MB to ~50 KB, peak from 74% to 17.5%
+(the mass logout), and the bots got about three times as many updates
+(55,000 a second, from 18,000: before, most were late or lost). Still
+to do: refuse logins instead of overflowing.
+
+### 69. Messages between a zone and the ConnectionServer lost at sequence rollover — open
+
+Found with the stress-test bots, Dec 2026: with 200 bots in Mos Eisley the
+zone-ConnectionServer link sends 65,536 packets in about a minute, and its
+16-bit sequence wraps. At the wrap the zone logged 50 "Rollover
+Out-Of-Order packet seq: 63797, expect >: 0" lines, and 47 bots that were
+logging in at that moment never got their start scene, although the zone
+had loaded all 200 characters. `Session::_processDataOrderPacket` returns
+when the asked-for sequence is above the new window, before it looks at
+`mRolloverWindowPacketList`, which holds those packets, so they are never
+sent again; the other side then skips ahead (its "last line of defense"
+jump of 50) and the messages in them are lost. Players would see a login
+stuck at the loading screen, or anything else that message carried
+missing. New logins stayed stuck the same way until the servers were
+restarted. To reproduce: `stressbot.py --count 200 --login-rate 5`.
+
+### 68. LoginServer crashed when a client left part way through logging in — fixed
+
+Found with the stress-test bots, Dec 2026: a client that disconnected
+while the LoginServer was still fetching its server or character list
+crashed the LoginServer (`_sendCharacterList` sent to the freed client)
+when the query came back. Closing the game client at the login screen at
+the wrong moment would do it. The LoginServer now keeps a client that has
+a query running until the query is back and sends nothing to it; a
+password check still counts towards the account's lock. Tested with
+`stressbot.py --abandon 0.3`: 100 abandoned logins, no crash.
+
 ### 66. NPCs attack through walls (no line of sight) — terrain and buildings' outer walls done, to test; indoors open
 
 Seen Dec 2026 at Bestine: a garrison dark trooper shot a player through a
@@ -166,6 +291,25 @@ player, within its leash and rifle range, still counted as in the fight, so
 it neither came on nor gave up. A creature held at its leash that can't see
 its target now gives up after 8 s and goes home (out by the doors).
 Confirmed on the VM (Dec 2026): the trooper gave up and went home.
+
+### 68. Values from the pre-CU screenshots — changed, to test
+
+From the SWGEmu pre-CU screenshot gallery (swgemu.tafirehawk.com/ScreenShots/,
+2003-05; Dec 2026 review):
+
+- Scout harvest XP: 6 per unit, at most 2000 a harvest (`rules.HARVEST_XP_*`).
+- Corpse credits: 4-21 per creature level (`rules.credits`), set at death.
+- Canyon krayt dragon armour: Heavy, 60%, cold 20% (migration 129). Combat
+  now also reads a creature's special protections.
+- Messages: "You harvested N unit(s) of X." and a [GROUP] line to the group;
+  "You have entered X's Camp." plus the healing line to the owner and
+  visitors; "Your camp has been abandoned." after the camp XP.
+- Hit location fly text ("+Body Hit+"). Body confirmed on the VM (Dec 2026);
+  the leg id was wrong (`hit_legs`). The client has `hit_body`, `hit_head`,
+  `hit_larm`, `hit_rarm`, `hit_lleg`, `hit_rleg`; legs, arms and head now
+  use those, to test. `rules.HIT_FLY_TEXT = 0` turns it off.
+- Still missing: the harvest line's second sentence ("The creature was fat and
+  healthy." / "of medium size."); its rule isn't known.
 
 ### 65. The mission browser's X doesn't close it — open, client side
 

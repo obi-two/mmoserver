@@ -146,12 +146,23 @@ void LoginManager::handleSessionDisconnect(NetworkClient* client)
     {
         if(loginClient == (*iter))
         {
-            mLoginClientPool.free(*iter);
             mLoginClientList.erase(iter);
             break;
         }
 
         ++iter;
+    }
+
+    // A database query still holds this client (a login that disconnected
+    // part way): freeing it now crashed the LoginServer when the query came
+    // back. handleDatabaseJobComplete frees it after the last one.
+    if (loginClient->hasPendingQueries())
+    {
+        loginClient->setDisconnected();
+    }
+    else
+    {
+        mLoginClientPool.free(loginClient);
     }
 }
 
@@ -211,6 +222,23 @@ void LoginManager::handleDatabaseJobComplete(void* ref, DatabaseResult* result)
 
     // This assumes only authentication calls are async right now.  Will change as needed.
     LoginClient* client = (LoginClient*)ref;
+    client->queryFinished();
+
+    // The client went away while its query ran (handleSessionDisconnect kept
+    // it for this): nothing to send. A password check still counts towards
+    // the account's lock, so disconnecting can't dodge it.
+    if (client->isDisconnected())
+    {
+        if (client->getState() == LCSTATE_QueryAuth)
+        {
+            _authenticateClient(client, result);
+        }
+        if (!client->hasPendingQueries())
+        {
+            mLoginClientPool.free(client);
+        }
+        return;
+    }
 
     switch (client->getState())
     {
@@ -227,6 +255,7 @@ void LoginManager::handleDatabaseJobComplete(void* ref, DatabaseResult* result)
 
         // Execute our query
         client->setState(LCSTATE_QueryCharacterList);
+        client->queryStarted();
         mDatabase->executeProcedureAsync(this, ref, "CALL %s.sp_ReturnAccountCharacters(%u);",mDatabase->galaxy(), client->getAccountId());
        
         break;
@@ -313,6 +342,7 @@ void LoginManager::_handleLoginClientId(LoginClient* client, Message* message)
         // Not account_authenticated/account_loggedin: they stay set until the
         // servers notice a client that went away without logging out, and the
         // ConnectionServer replaces that stale session.
+        client->queryStarted();
         mDatabase->executePreparedAsync(this, client,
             "SELECT account_id, account_username, account_password, account_station_id, account_banned, account_active,account_characters_allowed,"
             "account_csr, 0 FROM account WHERE account_banned=0 AND account_session_key=?",
@@ -325,6 +355,7 @@ void LoginManager::_handleLoginClientId(LoginClient* client, Message* message)
         // again at once; the ConnectionServer replaces the stale session.
         // The third argument: whether an unknown username creates an account
         // (AutoCreateAccounts).
+        client->queryStarted();
         mDatabase->executePreparedAsync(this, client,
             std::string("CALL ") + mDatabase->galaxy() + ".sp_AccountForLogin(?, ?, " + (mAutoCreateAccounts ? "1" : "0") + ")",
             {username.getAnsi(), password.getAnsi()}, true);
@@ -376,7 +407,10 @@ void LoginManager::_authenticateClient(LoginClient* client, DatabaseResult* resu
         {
             mThrottle.recordSuccess(client->getUsername().getAnsi());
         }
-        _sendAuthSucceeded(client);
+        if (!client->isDisconnected())
+        {
+            _sendAuthSucceeded(client);
+        }
     }
     else
     {
@@ -385,7 +419,10 @@ void LoginManager::_authenticateClient(LoginClient* client, DatabaseResult* resu
         {
             mThrottle.recordFailure(client->getUsername().getAnsi(), Anh_Utils::Clock::getSingleton()->getLocalTime());
         }
-        _sendLoginFailed(client);
+        if (!client->isDisconnected())
+        {
+            _sendLoginFailed(client);
+        }
     }
 
     // Destroy our database object
@@ -506,6 +543,7 @@ void LoginManager::_sendAuthSucceeded(LoginClient* client)
 
     // Execute our query for sending the server list.
     client->setState(LCSTATE_QueryServerList);
+    client->queryStarted();
     mDatabase->executeProcedureAsync(this, (void*)client, "CALL %s.sp_ReturnServerList;",mDatabase->galaxy());
 }
 
@@ -616,6 +654,7 @@ void LoginManager::_processDeleteCharacter(Message* message,LoginClient* client)
     uint64 characterId = message->getUint64();
 
     client->setState(LCSTATE_DeleteCharacter);
+    client->queryStarted();
     mDatabase->executeSqlAsync(this,(void*)client,"SELECT %s.sf_CharacterDelete(\'%" PRIu64 "\')",mDatabase->galaxy(), characterId);
     
 }
@@ -772,6 +811,7 @@ void LoginManager::_handleLauncherSession(LoginClient* client, Message* message)
     // Bound values, never part of the query: this used to put the username
     // and password into the SQL as sent.
     // The password is checked here (_checkPassword), not by the database.
+    client->queryStarted();
     mDatabase->executePreparedAsync(this, client,
         std::string("SELECT account_id, account_password, account_password = SHA1(?) FROM ") + mDatabase->galaxy()
             + ".account WHERE account_username=?",
@@ -814,6 +854,7 @@ void LoginManager::_getLauncherSessionKey(LoginClient* client, DatabaseResult* r
         sprintf(sql,"CALL %s.sp_AccountSessionKeyGenerate(%" PRIu64 ");",mDatabase->galaxy(), data.mId);
 
         client->setState(LCSTATE_RetrieveSessionKey);
+        client->queryStarted();
         mDatabase->executeProcedureAsync(this, client, sql);
     
     }

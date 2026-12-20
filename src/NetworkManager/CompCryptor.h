@@ -51,7 +51,12 @@ public:
     uint32                            GenerateCRC(int8* data, uint32 len, uint32 seed);
 
 private:
-    z_stream*                         mStreamData;
+    // One deflate and one inflate stream, set up once and reset for each
+    // packet (KNOWN_ISSUES #74). Each CompCryptor is used by one thread.
+    z_stream*                         mDeflateStream;
+    z_stream*                         mInflateStream;
+    bool                              mDeflateReady;
+    bool                              mInflateReady;
     static const uint32               mCrcTable[256];
 };
 

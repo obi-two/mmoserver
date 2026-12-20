@@ -526,6 +526,55 @@ about what they did. Not used yet: `group_burst_run` and
 Not yet: weapon certifications (no weapon checks `cert_*` yet, for any
 profession), and the /throwgrenade command.
 
+## Bounty Hunter (combat)
+
+- **Lightning rifle:** its own mods (`heavy_rifle_lightning_*`) count. Its
+  specials (fireLightningSingle1/2, fireLightningCone1/2) need it
+  (`rules.SPECIAL_WEAPONS`). They used to ask for the launcher group, which
+  the rifle is not in (migration 127).
+- **Cones:** fireLightningCone, fireAcidCone, flameCone and fanShot had a
+  cone angle but were stored as single-target. They are cones now (migration
+  127): 20 m for the flame thrower, 64 m for the others, as wide at the end
+  as their angle gives.
+- **Bleeding Shot:** the target bleeds even without a wound, 10% of the
+  hit's damage a tick (`rules.SPECIAL_BLEEDS`, an estimate).
+- **Ranged Damage Mitigation 1-3:** as for the commando.
+- The pistol and carbine specials (Torso Shot, Eye Shot, Knockdown Fire,
+  Confusion Shot, Sprayshot, Fast Blast...) already work through the
+  command table.
+
+Not yet: bounty missions, seeker and arakyd droids, player bounties.
+
+## Smuggler (combat)
+
+- **Feign Death:** only in combat. It rolls against the `feign_death` skill
+  mod (45 at Smuggler Combat I, 70 at IV, capped at 95). On success the
+  smuggler goes prone with the feign death state, and creatures drop them as
+  a target and don't pick them up again (`AttackableCreature` skips them).
+  Standing, kneeling or attacking ends it. Logged as `Feign death by ...`.
+- **Melee Damage Mitigation 1:** works like the ranged one, for melee hits
+  (`rules.MELEE_MITIGATION`, 10/20/30 %, estimates).
+- **Specials:** Panic Shot, Low Blow and Last Ditch work through the command
+  table.
+
+Not yet: slicing (containers, terminals, weapons, armour) and spice.
+
+## Ranger and scout (combat)
+
+- **creature_hit_bonus** (ranger, scout) adds to accuracy against creatures
+  only.
+- **Mask Scent** (scout) and **Conceal** (ranger, on themselves or a
+  targeted player): out of combat, creatures stop noticing the player for
+  `HIDE_SECONDS` plus `HIDE_SECONDS_PER_POINT` per point of `mask_scent` or
+  `camouflage` (60 s + 3 s a point, estimates). Attacking ends it.
+  Creatures already fighting them keep at it. Conceal doesn't ask for a
+  camouflage kit yet.
+- **Rescue** (ranger): every creature fighting the targeted ally has
+  `RESCUE_CHANCE` + `rescue` % (50 + the mod, estimate) to turn on the
+  ranger.
+
+Not yet: traps, area tracking.
+
 ## Combat level and difficulty
 
 A player's combat level (pre-CU) comes from the "private combat

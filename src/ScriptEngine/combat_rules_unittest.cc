@@ -210,11 +210,32 @@ TEST_F(CombatRulesTest, RangedDamageMitigationAndAcidSpecials) {
     EXPECT_DOUBLE_EQ(80, eval("rules.damage(a, 0)"));
     run("a.weapon.group = 'onehandmelee'");
     EXPECT_DOUBLE_EQ(100, eval("rules.damage(a, 0)"));
+    run("a.defender.skill_mods.melee_damage_mitigation = 1");
+    EXPECT_DOUBLE_EQ(90, eval("rules.damage(a, 0)"));
     // The acid specials need the acid rifle.
     run("s = { command = 'fireacidsingle1', weapon = { group = 'rifle', kind = 't21' }, attacker = {} }");
     EXPECT_EQ("wrong_weapon", evalString("rules.refusal(s)"));
     run("s.weapon.kind = 'rifle_acid_beam'");
     EXPECT_DOUBLE_EQ(1, eval("rules.refusal(s) == nil and 1 or 0"));
+}
+
+TEST_F(CombatRulesTest, BountyHunterLightningAndBleedingShot) {
+    run("s = { command = 'firelightningcone1', weapon = { group = 'rifle', kind = 'rifle_acid_beam' }, attacker = {} }");
+    EXPECT_EQ("wrong_weapon", evalString("rules.refusal(s)"));
+    run("s.weapon.kind = 'rifle_lightning'");
+    EXPECT_DOUBLE_EQ(1, eval("rules.refusal(s) == nil and 1 or 0"));
+    EXPECT_EQ("heavy_rifle_lightning_accuracy", evalString("rules.weaponMods({ kind = 'rifle_lightning' }, '_accuracy')[1]"));
+    // Bleeding Shot bleeds without a wound: 10% of the damage a tick.
+    EXPECT_DOUBLE_EQ(12, eval("(rules.bleed({ command = 'bleedingshot' }, 'health', 0, 120))"));
+    EXPECT_DOUBLE_EQ(0, eval("(rules.bleed({ command = 'torsoshot' }, 'health', 0, 120))"));
+}
+
+TEST_F(CombatRulesTest, CreatureHitBonusOnlyAgainstCreatures) {
+    run(kCdefLua);
+    run("a = { weapon = cdef, distance = 17, attacker = { skill_mods = { creature_hit_bonus = 10 } },"
+        " defender = { kind = 'creature' } }"
+        " b = { weapon = cdef, distance = 17, attacker = a.attacker, defender = { kind = 'player' } }");
+    EXPECT_DOUBLE_EQ(10, eval("rules.accuracy(a) - rules.accuracy(b)"));
 }
 
 TEST_F(CombatRulesTest, DamageSpansTheWeaponAndAppliesArmour) {
@@ -779,10 +800,12 @@ TEST_F(CombatRulesTest, HarvestGivesTheTableQuantityPlusSkill) {
     // Womp rat meat (4) by a Novice Scout (creature_harvesting 15).
     ASSERT_TRUE(rules_.harvest(4, 15, amount, xp));
     EXPECT_EQ(4, amount);
-    EXPECT_EQ(4, xp);
+    EXPECT_EQ(24, xp);
     // Bantha meat (450) by a master (+80 or so).
     ASSERT_TRUE(rules_.harvest(450, 80, amount, xp));
     EXPECT_EQ(810, amount);
+    // A big harvest's XP is capped (krayt corpses gave 2000 for 348 and 400 units).
+    EXPECT_EQ(2000, xp);
     // Nothing in the table, nothing harvested.
     ASSERT_TRUE(rules_.harvest(0, 15, amount, xp));
     EXPECT_EQ(0, amount);
@@ -868,3 +891,23 @@ TEST(CombatRulesLoadTest, MissingScriptFallsBack) {
 }
 
 } // namespace
+
+TEST_F(CombatRulesTest, CreditsScaleWithLevelAndHoldTheJawaDrops) {
+    int low = 0, high = 0;
+    // Level 6 Jawas dropped 26 and 41, a level 10 healer 94, a level 8 warlord 166.
+    ASSERT_TRUE(rules_.credits(6, 0.0f, low));
+    ASSERT_TRUE(rules_.credits(6, 0.9999f, high));
+    EXPECT_LE(low, 26);
+    EXPECT_GE(high, 41);
+    ASSERT_TRUE(rules_.credits(10, 0.0f, low));
+    ASSERT_TRUE(rules_.credits(10, 0.9999f, high));
+    EXPECT_LE(low, 94);
+    EXPECT_GE(high, 94);
+    ASSERT_TRUE(rules_.credits(8, 0.0f, low));
+    ASSERT_TRUE(rules_.credits(8, 0.9999f, high));
+    EXPECT_LE(low, 166);
+    EXPECT_GE(high, 166);
+    // Level 0 counts as 1.
+    ASSERT_TRUE(rules_.credits(0, 0.0f, low));
+    EXPECT_EQ(4, low);
+}

@@ -147,7 +147,12 @@ void ObjectController::_handleStand(uint64 targetId,Message* message,ObjectContr
         return;
 
     if(playerObject)
+    {
+        // getting up ends a feigned death
+        if(playerObject->states.checkState(CreatureState_FeignDeath))
+            gStateManager.removeActionState(playerObject, CreatureState_FeignDeath);
         gStateManager.setCurrentPostureState(playerObject, CreaturePosture_Upright);
+    }
 }
 
 //=============================================================================
@@ -177,7 +182,11 @@ void ObjectController::_handleKneel(uint64 targetId,Message* message,ObjectContr
         return;
 
     if(playerObject)
+    {
+        if(playerObject->states.checkState(CreatureState_FeignDeath))
+            gStateManager.removeActionState(playerObject, CreatureState_FeignDeath);
 		gStateManager.setCurrentPostureState(playerObject, CreaturePosture_Crouched);
+    }
 }
 
 //=============================================================================

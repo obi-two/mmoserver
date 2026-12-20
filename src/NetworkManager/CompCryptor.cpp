@@ -31,42 +31,47 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 //======================================================================================================================
 CompCryptor::CompCryptor(void)
+    : mDeflateStream(new z_stream())
+    , mInflateStream(new z_stream())
 {
-    mStreamData = new z_stream;
+    // zalloc/zfree/opaque are Z_NULL from the value-initialisation above.
+    mDeflateReady = deflateInit(mDeflateStream, Z_DEFAULT_COMPRESSION) == Z_OK;
+    mInflateReady = inflateInit(mInflateStream) == Z_OK;
 }
 
 
 //======================================================================================================================
 CompCryptor::~CompCryptor(void)
 {
-    delete mStreamData;
+    if (mDeflateReady)
+        deflateEnd(mDeflateStream);
+    if (mInflateReady)
+        inflateEnd(mInflateStream);
+
+    delete mDeflateStream;
+    delete mInflateStream;
 }
 
 //======================================================================================================================
+// zlib used to be set up and torn down for every packet. Besides the cost
+// (deflateInit allocates and clears ~270 KB), the state was only freed when
+// there was output, so every failed decompress leaked ~7 KB: a
+// ConnectionServer with 250 bots grew ~56 MB an hour (KNOWN_ISSUES #74).
+// Now each stream is set up once and reset per packet; the output is the
+// same as from a fresh stream.
 int CompCryptor::Compress(int8* inData, uint32 inLen, int8* outData, uint32 outLen)
 {
-    // Init our stream
-    mStreamData->zalloc = Z_NULL;
-    mStreamData->zfree = Z_NULL;
-    mStreamData->opaque = Z_NULL;
-    mStreamData->avail_in = 0;
-    mStreamData->next_in = Z_NULL;
-    deflateInit(mStreamData, Z_DEFAULT_COMPRESSION);
+    if (!mDeflateReady || deflateReset(mDeflateStream) != Z_OK)
+        return 0;
 
-    // Setup our struct
-    mStreamData->next_in = (Bytef*)inData;
-    mStreamData->avail_in = inLen;
-    mStreamData->next_out = (Bytef*)outData;
-    mStreamData->avail_out = outLen;
+    mDeflateStream->next_in = (Bytef*)inData;
+    mDeflateStream->avail_in = inLen;
+    mDeflateStream->next_out = (Bytef*)outData;
+    mDeflateStream->avail_out = outLen;
 
     // compress our data and get it's final size.
-    deflate(mStreamData, Z_FINISH);
-    uint32 outBytes = mStreamData->total_out;
-    if (outBytes)
-    {
-        // We only call this on a successful decompression.
-        deflateEnd(mStreamData);
-    }
+    deflate(mDeflateStream, Z_FINISH);
+    uint32 outBytes = mDeflateStream->total_out;
 
     // May as well not compress it if it's going to be bigger.
     if (outBytes > inLen)
@@ -85,30 +90,16 @@ int CompCryptor::Decompress(int8* inData, uint32 inLen, int8* outData, uint32 ou
     if (inData[0] != 'x')
         return 0;
 
-    // Init our stream
-    mStreamData->zalloc = Z_NULL;
-    mStreamData->zfree = Z_NULL;
-    mStreamData->opaque = Z_NULL;
-    mStreamData->avail_in = 0;
-    mStreamData->next_in = Z_NULL;
-    inflateInit(mStreamData);
+    if (!mInflateReady || inflateReset(mInflateStream) != Z_OK)
+        return 0;
 
-    // Setup our struct
-    mStreamData->next_in = (Bytef*)inData;
-    mStreamData->avail_in = inLen;
-    mStreamData->next_out = (Bytef*)outData;
-    mStreamData->avail_out = outLen;
+    mInflateStream->next_in = (Bytef*)inData;
+    mInflateStream->avail_in = inLen;
+    mInflateStream->next_out = (Bytef*)outData;
+    mInflateStream->avail_out = outLen;
 
-    // compress our data and get it's final size.
-    inflate(mStreamData, Z_FINISH);
-    uint32 outBytes = mStreamData->total_out;
-    if (outBytes)
-    {
-        // We only call this on a successful decompression.
-        inflateEnd(mStreamData);
-    }
-
-    return outBytes;
+    inflate(mInflateStream, Z_FINISH);
+    return mInflateStream->total_out;
 }
 
 

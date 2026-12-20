@@ -150,13 +150,16 @@ void CampRegion::onObjectEnter(Object* object) {
 
     PlayerObject* owner = dynamic_cast<PlayerObject*>(gWorldManager->getObjectById(mOwnerId));
 
-    if (owner && (owner->getId() != visitor->getId())) {
-        std::string text = "You have entered " + this->getCampOwnerName() + "'s camp.";
-        gMessageLib->SendSystemMessage(std::wstring(text.begin(), text.end()).c_str(), visitor);
-    } else {
+    if (!owner || owner->getId() == visitor->getId()) {
         //ensure it's not time to destroy the camp
         mAbandoned = false;
     }
+
+    // Owner and visitors alike (a 2003-05 screenshot, swgemu.tafirehawk.com
+    // ScreenShots/screenShot0033: the owner sees both lines on setting up).
+    std::string text = "You have entered " + this->getCampOwnerName() + "'s Camp.";
+    gMessageLib->SendSystemMessage(std::wstring(text.begin(), text.end()).c_str(), visitor);
+    gMessageLib->SendSystemMessage(L"While in the camp, medics and entertainers can heal your wounds.", visitor);
 }
 
 //=============================================================================
@@ -180,7 +183,7 @@ void CampRegion::onObjectLeave(Object* object) {
         }
     } else {
         PlayerObject* player = dynamic_cast<PlayerObject*>(object);
-        std::string text = "You have left " + this->getCampOwnerName() + "'s camp.";
+        std::string text = "You have left " + this->getCampOwnerName() + "'s Camp.";
         gMessageLib->SendSystemMessage(std::wstring(text.begin(), text.end()).c_str(), player);
     }
 
@@ -227,6 +230,12 @@ void	CampRegion::despawnCamp()
         if(player)
             gSkillManager->addExperience(XpType_camp,mXp,player);
         //still get db side in
+    }
+
+    // After the XP, as in screenShot0033 (swgemu.tafirehawk.com).
+    if (mAbandoned && owner)
+    {
+        gMessageLib->SendSystemMessage(L"Your camp has been abandoned.", owner);
     }
 
 	gWorldManager->destroyObject(camp);
